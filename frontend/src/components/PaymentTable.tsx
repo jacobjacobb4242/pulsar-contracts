@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Spinner } from "./ContractCallStatus";
+import { EmptyList } from "./EmptyState/EmptyList";
 import type { PaymentRecord } from "../contract";
 import { formatStroops } from "../utils/formatStroops";
 import "./PaymentTable.css";
@@ -45,7 +46,14 @@ export function PaymentTable({
       </div>
     );
   }
-  if (!records.length) return <p>No payments found.</p>;
+  if (!records.length) {
+    return (
+      <EmptyList
+        resourceName="payments"
+        description="No payments found. Completed payments will appear here."
+      />
+    );
+  }
 
   return (
     <>

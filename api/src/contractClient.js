@@ -12,6 +12,30 @@ const SOURCE_SECRET = process.env.SOURCE_SECRET_KEY;
 const NETWORK_PASSPHRASE =
   NETWORK === "mainnet" ? Networks.PUBLIC : Networks.TESTNET;
 
+// Fee-bump retry configuration. On `tx_insufficient_fee` the transaction is
+// re-simulated, re-assembled and re-signed with a doubled fee, up to
+// STELLAR_MAX_FEE_BUMP_ATTEMPTS times (default 3).
+const DEFAULT_BASE_FEE = 1000000;
+const BASE_FEE = _parsePositiveInt(process.env.STELLAR_BASE_FEE, DEFAULT_BASE_FEE);
+const MAX_FEE_MULTIPLIER = _parsePositiveInt(
+  process.env.STELLAR_MAX_FEE_MULTIPLIER,
+  2 ** 3
+);
+const MAX_FEE_BUMP_ATTEMPTS = _parsePositiveInt(
+  process.env.STELLAR_MAX_FEE_BUMP_ATTEMPTS,
+  3
+);
+
+function _parsePositiveInt(value, fallback) {
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function _isInsufficientFeeError(err) {
+  const message = err?.message ?? String(err ?? "");
+  return /tx_insufficient_fee|insufficient[_ ]fee/i.test(message);
+}
+
 let _server;
 function server() {
   if (!_server) _server = new rpc.Server(RPC_URL);
@@ -42,34 +66,64 @@ export async function view(fn, args = []) {
 export async function invoke(fn, args = []) {
   const keypair = Keypair.fromSecret(SOURCE_SECRET);
   const contract = new Contract(CONTRACT_ID);
-  const account = await server().getAccount(keypair.publicKey());
   const op = contract.call(fn, ...args);
 
-  let tx = new TransactionBuilder(account, { fee: "1000000", networkPassphrase: NETWORK_PASSPHRASE })
-    .addOperation(op)
-    .setTimeout(30)
-    .build();
+  let fee = BASE_FEE;
+  let lastError;
 
-  const sim = await server().simulateTransaction(tx);
-  if (rpc.Api.isSimulationError(sim)) throw new ContractError(sim.error);
+  for (let attempt = 0; attempt <= MAX_FEE_BUMP_ATTEMPTS; attempt++) {
+    try {
+      const account = await server().getAccount(keypair.publicKey());
 
-  tx = rpc.assembleTransaction(tx, sim).build();
-  tx.sign(keypair);
+      let tx = new TransactionBuilder(account, {
+        fee: String(fee),
+        networkPassphrase: NETWORK_PASSPHRASE,
+      })
+        .addOperation(op)
+        .setTimeout(30)
+        .build();
 
-  const sendResult = await server().sendTransaction(tx);
-  if (sendResult.status === "ERROR") throw new ContractError(sendResult.errorResult?.result().toString());
+      const sim = await server().simulateTransaction(tx);
+      if (rpc.Api.isSimulationError(sim)) throw new ContractError(sim.error);
 
-  // Poll for result
-  let getResult;
-  for (let i = 0; i < 10; i++) {
-    await new Promise((r) => setTimeout(r, 2000));
-    getResult = await server().getTransaction(sendResult.hash);
-    if (getResult.status !== rpc.Api.GetTransactionStatus.NOT_FOUND) break;
+      tx = rpc.assembleTransaction(tx, sim).build();
+      tx.sign(keypair);
+
+      const sendResult = await server().sendTransaction(tx);
+      if (sendResult.status === "ERROR") {
+        throw new ContractError(sendResult.errorResult?.result().toString());
+      }
+
+      // Poll for result
+      let getResult;
+      for (let i = 0; i < 10; i++) {
+        await new Promise((r) => setTimeout(r, 2000));
+        getResult = await server().getTransaction(sendResult.hash);
+        if (getResult.status !== rpc.Api.GetTransactionStatus.NOT_FOUND) break;
+      }
+      if (getResult.status === rpc.Api.GetTransactionStatus.FAILED) {
+        throw new ContractError("Transaction failed");
+      }
+      return getResult.returnValue;
+    } catch (err) {
+      lastError = err;
+      const canRetry =
+        _isInsufficientFeeError(err) &&
+        attempt < MAX_FEE_BUMP_ATTEMPTS &&
+        fee * 2 <= BASE_FEE * MAX_FEE_MULTIPLIER;
+      if (!canRetry) throw err;
+
+      const bumpedFee = fee * 2;
+      console.warn(
+        `[contractClient] tx_insufficient_fee on ${fn}; fee-bump attempt ${
+          attempt + 1
+        }/${MAX_FEE_BUMP_ATTEMPTS}: original fee ${fee} -> bumped fee ${bumpedFee}`
+      );
+      fee = bumpedFee;
+    }
   }
-  if (getResult.status === rpc.Api.GetTransactionStatus.FAILED) {
-    throw new ContractError("Transaction failed");
-  }
-  return getResult.returnValue;
+
+  throw lastError ?? new ContractError("Transaction failed");
 }
 
 /**
@@ -130,3 +184,10 @@ export class ContractError extends Error {
     this.name = "ContractError";
   }
 }
+
+// Exposed for tests.
+export const _feeConfig = {
+  BASE_FEE,
+  MAX_FEE_MULTIPLIER,
+  MAX_FEE_BUMP_ATTEMPTS,
+};

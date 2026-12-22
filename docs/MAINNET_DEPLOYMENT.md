@@ -316,6 +316,52 @@ Notes for production:
 - To roll back, change `RELEASE_TAG` to the previous release and re-run
   `docker compose pull && docker compose up -d`.
 
+## Stellar fee-bump retry strategy
+
+Soroban transactions can fail with `tx_insufficient_fee` when the network is
+congested and the fee offered is below what validators are currently
+accepting. The off-chain API (`contractClient.js`) handles this automatically:
+when a submission fails with `tx_insufficient_fee`, it resubmits the
+transaction with a doubled fee, up to a configurable maximum number of
+attempts (default: 3 retries, i.e. fees of `1x`, `2x`, `4x`, and `8x` the base
+fee). Any other error is surfaced immediately without retrying.
+
+Configure the strategy with these environment variables:
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `STELLAR_BASE_FEE` | `100` (stroops) | Base fee per operation used for the initial submission. |
+| `STELLAR_MAX_FEE_MULTIPLIER` | `8` | Upper bound on the fee multiplier. Retries stop once the next doubled fee would exceed `STELLAR_BASE_FEE * STELLAR_MAX_FEE_MULTIPLIER`, even if retry attempts remain. |
+
+Add them to the `.env` file next to your compose files, for example:
+
+```bash
+STELLAR_BASE_FEE=100
+STELLAR_MAX_FEE_MULTIPLIER=8
+```
+
+Each retry is logged with the original fee and the bumped fee (in stroops),
+along with the attempt number, so fee-bump activity can be traced in the
+service logs and correlated with network congestion:
+
+```
+Fee bump retry 1/3: tx_insufficient_fee, bumping fee from 100 to 200 stroops
+```
+
+Operational notes for mainnet:
+- Keep `STELLAR_BASE_FEE` at or near the network minimum (100 stroops) so the
+  first attempt is cheap; the retry ladder handles congestion without
+  overpaying on every transaction.
+- Raise `STELLAR_MAX_FEE_MULTIPLIER` only if you observe retries exhausting
+  during sustained congestion. Each step doubles the fee, so a multiplier of
+  `8` caps the worst-case fee at 8x the base fee per operation.
+- Fee-bump retries are bounded and do not guarantee inclusion; if logs show
+  repeated exhaustion of the retry budget, investigate network conditions
+  rather than raising the multiplier indefinitely.
+- Monitor logs for fee-bump retries after deploying to mainnet — a sudden
+  increase is an early signal of network congestion or an under-priced base
+  fee.
+
 ## See also
 
 - [`README.md`](../README.md) — local/testnet setup, environment seeding,

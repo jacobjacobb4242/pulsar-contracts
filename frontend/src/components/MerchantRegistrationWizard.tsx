@@ -8,12 +8,14 @@ interface MerchantFormData {
   name: string;
   description: string;
   category: string;
+  contactInfo: string;
 }
 
 interface FormErrors {
   name?: string;
   description?: string;
   category?: string;
+  contactInfo?: string;
 }
 
 const CATEGORIES = [
@@ -27,6 +29,15 @@ const CATEGORIES = [
 
 const MAX_NAME_LENGTH = 64;
 const MAX_DESCRIPTION_LENGTH = 500;
+const MAX_CONTACT_INFO_LENGTH = 200;
+
+// SEC-029: reject HTML/script markup in free-form merchant strings.
+// The contract and rendering layer also treat these fields as plain text.
+const HTML_TAG_PATTERN = /<\s*\/?\s*[a-zA-Z][^>]*>/;
+const SCRIPT_URI_PATTERN = /(javascript|vbscript|data)\s*:/i;
+
+const containsHtmlMarkup = (value: string): boolean =>
+  HTML_TAG_PATTERN.test(value) || SCRIPT_URI_PATTERN.test(value);
 
 const MerchantRegistrationWizard: React.FC = () => {
   const { address, isConnected, connect } = useWallet();
@@ -37,6 +48,7 @@ const MerchantRegistrationWizard: React.FC = () => {
     name: '',
     description: '',
     category: '',
+    contactInfo: '',
   });
   const [errors, setErrors] = useState<FormErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -50,6 +62,8 @@ const MerchantRegistrationWizard: React.FC = () => {
       nextErrors.name = 'Name is required.';
     } else if (trimmedName.length > MAX_NAME_LENGTH) {
       nextErrors.name = `Name must be ${MAX_NAME_LENGTH} characters or fewer.`;
+    } else if (containsHtmlMarkup(trimmedName)) {
+      nextErrors.name = 'Name must not contain HTML or script tags.';
     }
 
     const trimmedDescription = formData.description.trim();
@@ -57,6 +71,17 @@ const MerchantRegistrationWizard: React.FC = () => {
       nextErrors.description = 'Description is required.';
     } else if (trimmedDescription.length > MAX_DESCRIPTION_LENGTH) {
       nextErrors.description = `Description must be ${MAX_DESCRIPTION_LENGTH} characters or fewer.`;
+    } else if (containsHtmlMarkup(trimmedDescription)) {
+      nextErrors.description =
+        'Description must not contain HTML or script tags.';
+    }
+
+    const trimmedContactInfo = formData.contactInfo.trim();
+    if (trimmedContactInfo.length > MAX_CONTACT_INFO_LENGTH) {
+      nextErrors.contactInfo = `Contact info must be ${MAX_CONTACT_INFO_LENGTH} characters or fewer.`;
+    } else if (containsHtmlMarkup(trimmedContactInfo)) {
+      nextErrors.contactInfo =
+        'Contact info must not contain HTML or script tags.';
     }
 
     if (!formData.category) {
@@ -89,6 +114,7 @@ const MerchantRegistrationWizard: React.FC = () => {
         name: formData.name.trim(),
         description: formData.description.trim(),
         category: formData.category,
+        contactInfo: formData.contactInfo.trim(),
       });
 
       const id =
@@ -240,6 +266,36 @@ const MerchantRegistrationWizard: React.FC = () => {
             </div>
 
             <div className="form-field">
+              <label htmlFor="merchant-contact-info">Contact Info</label>
+              <input
+                id="merchant-contact-info"
+                type="text"
+                value={formData.contactInfo}
+                maxLength={MAX_CONTACT_INFO_LENGTH}
+                placeholder="Email, website, or social handle"
+                onChange={(e) =>
+                  handleFieldChange('contactInfo', e.target.value)
+                }
+                aria-invalid={!!errors.contactInfo}
+                aria-describedby={
+                  errors.contactInfo ? 'merchant-contact-info-error' : undefined
+                }
+              />
+              <p className="form-hint">
+                Plain text only — HTML and script tags are not allowed.
+              </p>
+              {errors.contactInfo && (
+                <p
+                  id="merchant-contact-info-error"
+                  className="form-error"
+                  role="alert"
+                >
+                  {errors.contactInfo}
+                </p>
+              )}
+            </div>
+
+            <div className="form-field">
               <label htmlFor="merchant-category">Category</label>
               <select
                 id="merchant-category"
@@ -302,6 +358,8 @@ const MerchantRegistrationWizard: React.FC = () => {
             <dd>{formData.description.trim()}</dd>
             <dt>Category</dt>
             <dd>{formData.category}</dd>
+            <dt>Contact Info</dt>
+            <dd>{formData.contactInfo.trim() || '—'}</dd>
           </dl>
 
           {submitError && (

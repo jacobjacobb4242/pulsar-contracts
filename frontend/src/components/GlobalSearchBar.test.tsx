@@ -242,3 +242,16 @@ test("shows 'No results' message when search returns empty", async () => {
 
   expect(screen.getByText(/no results for/i)).toBeInTheDocument();
 });
+
+test("renders EmptyState component when search returns empty results", async () => {
+  const onSearch = makeSearch(emptyResults);
+  render(<GlobalSearchBar onSearch={onSearch} />);
+
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "xyz" } });
+  act(() => { jest.advanceTimersByTime(300); });
+  await act(async () => {});
+
+  const emptyState = screen.getByRole("region", { name: /no results found/i });
+  expect(emptyState).toBeInTheDocument();
+  expect(emptyState).toHaveTextContent(/no results for/i);
+});

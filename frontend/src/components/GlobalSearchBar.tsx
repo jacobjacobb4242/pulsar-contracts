@@ -3,6 +3,7 @@ import { useDebounce } from "../hooks/useDebounce";
 import { useSearchHistory } from "../hooks/useSearchHistory";
 import { highlightMatch } from "../utils/highlightMatch";
 import type { GroupedResults, SearchResult } from "../types/search";
+import { EmptyState } from "./EmptyState/EmptyState";
 import "./GlobalSearchBar.css";
 
 interface GlobalSearchBarProps {
@@ -365,8 +366,11 @@ export function GlobalSearchBar({
 
           {/* No results */}
           {!showHistory && trimmedQuery && !loading && !hasResults && (
-            <li className="gsb__empty" role="option" aria-selected={false}>
-              No results for "{query}"
+            <li className="gsb__empty" role="presentation">
+              <EmptyState
+                title="No results found"
+                message={`No results for "${query}". Try a different search term.`}
+              />
             </li>
           )}
         </ul>

@@ -14,6 +14,8 @@ interface AnalyticsSummary {
   totalVolume: number;
   refundRate: number;
   topTokens: Array<{ token: string; count: number }>;
+  // Free-form merchant string; rendered as plain text only (see SEC-029 note).
+  contactInfo?: string;
 }
 
 interface TimeseriesPoint {
@@ -32,6 +34,13 @@ const ANALYTICS_BASE_URL =
     process.env &&
     process.env.REACT_APP_ANALYTICS_URL) ||
   '/api/analytics';
+
+// SEC-029: All merchant-supplied free-form strings (e.g. `contact_info`,
+// token symbols, dates) are rendered below as plain React text nodes.
+// React escapes text children automatically, so no HTML is ever interpreted.
+// Do NOT switch these to `dangerouslySetInnerHTML`; sanitisation of
+// `contact_info` is enforced at the contract level, and this component is the
+// rendering-layer boundary that treats all API data as untrusted text.
 
 const styles: Record<string, React.CSSProperties> = {
   container: {
@@ -188,6 +197,8 @@ const MerchantAnalytics: React.FC = () => {
             summaryData.topTokens ??
             summaryData.top_tokens ??
             (Array.isArray(tokensData) ? tokensData : []),
+          contactInfo:
+            summaryData.contactInfo ?? summaryData.contact_info ?? undefined,
         };
 
         const normalizedTimeseries: TimeseriesPoint[] = Array.isArray(
@@ -236,6 +247,7 @@ const MerchantAnalytics: React.FC = () => {
       <div style={styles.container}>
         <div style={styles.header}>Merchant Analytics</div>
         <div style={styles.errorBox}>
+          {/* SEC-029: error text is rendered as plain text, not HTML. */}
           <span>Unable to load analytics: {error}</span>
           <button
             type="button"
@@ -292,6 +304,14 @@ const MerchantAnalytics: React.FC = () => {
             <span style={styles.cardValue}>—</span>
           )}
         </div>
+
+        {summary && summary.contactInfo ? (
+          <div style={styles.card}>
+            <span style={styles.cardLabel}>Contact Info</span>
+            {/* SEC-029: rendered as plain text; never use dangerouslySetInnerHTML here. */}
+            <span style={styles.cardValue}>{summary.contactInfo}</span>
+          </div>
+        ) : null}
       </div>
 
       <div style={styles.chartSection}>

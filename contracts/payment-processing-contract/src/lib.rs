@@ -26,6 +26,8 @@ mod prop_tests;
 mod payer_payment_history_tests;
 #[cfg(test)]
 mod feature_flag_tests;
+#[cfg(test)]
+mod xss_validation_tests;
 
 use alloc::vec::Vec as RustVec;
 use soroban_sdk::{
@@ -456,7 +458,14 @@ impl PaymentContract {
     /// # Errors
     /// - [`PaymentError::MerchantAlreadyRegistered`] if the address is already registered.
     /// - [`PaymentError::Unauthorized`] if whitelist mode is on and the address is not approved.
-    /// - [`PaymentError::InvalidInput`] if any string field exceeds its length limit.
+    /// - [`PaymentError::InvalidInput`] if any string field exceeds its length limit,
+    ///   contains control characters, or contains HTML/script markup (SEC-029).
+    ///
+    /// # Security (SEC-029)
+    /// `name`, `description`, and `contact_info` are rejected if they contain
+    /// HTML tags or script markup (e.g. `<script>`, `<img onerror=...>`,
+    /// `javascript:` URIs). This is defence in depth: the frontend must still
+    /// render these fields as plain text (never via `dangerouslySetInnerHTML`).
     pub fn register_merchant(
         env: Env,
         merchant_address: Address,
@@ -478,6 +487,13 @@ impl PaymentContract {
             return Err(PaymentError::Unauthorized);
         }
         helper::validate_merchant_fields(&name, &description, &contact_info)?;
+        // SEC-029: reject HTML/script markup in free-form merchant profile
+        // fields at the contract boundary so downstream renderers (indexer →
+        // analytics → dashboard) never receive active markup. Rendering layers
+        // must still escape output; this is defence in depth.
+        helper::validate_no_html(&name)?;
+        helper::validate_no_html(&description)?;
+        helper::validate_no_html(&contact_info)?;
         let merchant = Merchant {
             address: merchant_address.clone(),
             name,
@@ -881,6 +897,11 @@ impl PaymentContract {
     /// Update mutable profile fields of an existing merchant.
     /// Only the merchant themselves may call this.
     /// Immutable fields (address, registered_at, signing_public_key, active) are preserved.
+    ///
+    /// # Security (SEC-029)
+    /// `name`, `description`, and `contact_info` are validated exactly as in
+    /// [`Self::register_merchant`]: length limits, no control characters, and
+    /// no HTML/script markup.
     pub fn update_merchant(
         env: Env,
         merchant_address: Address,
@@ -892,6 +913,10 @@ impl PaymentContract {
         if storage::is_paused(&env) { return Err(PaymentError::ContractPaused); }
         merchant_address.require_auth();
         helper::validate_merchant_fields(&name, &description, &contact_info)?;
+        // SEC-029: same HTML/script rejection as `register_merchant`.
+        helper::validate_no_html(&name)?;
+        helper::validate_no_html(&description)?;
+        helper::validate_no_html(&contact_info)?;
         let mut merchant =
             storage::get_merchant(&env, &merchant_address).ok_or(PaymentError::MerchantNotFound)?;
         merchant.name = name.clone();
@@ -966,7 +991,9 @@ impl PaymentContract {
     /// `Ok(())` on success. Emits `payment_processed`.
     ///
     /// # Errors
-    /// - [`PaymentError::InvalidInput`] if `order.payer` does not match `payer`.
+    /// - [`PaymentError::InvalidInput`] if `order.payer` does not match `payer`,
+    ///   or if `order.description` contains control characters or HTML/script
+    ///   markup (SEC-029).
     /// - [`PaymentError::InvalidAmount`] if `order.amount` ≤ 0.
     /// - [`PaymentError::PaymentAlreadyExists`] if `order.order_id` has already been processed.
     /// - [`PaymentError::PaymentExpired`] if the order's `expires_at` is in the past.
@@ -993,6 +1020,9 @@ impl PaymentContract {
         helper::validate_amount(order.amount)?;
         helper::validate_order_id(&order.order_id)?;
         helper::validate_description(&order.description)?;
+        // SEC-029: free-form order description is surfaced in dashboards and
+        // must not carry HTML/script markup.
+        helper::validate_no_html(&order.description)?;
         helper::validate_metadata(&order.metadata)?;
         helper::validate_metadata_size(&order.metadata)?;
         if storage::get_payment(&env, &order.order_id).is_some() {

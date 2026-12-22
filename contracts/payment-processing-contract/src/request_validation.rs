@@ -1,5 +1,21 @@
 // SPDX-License-Identifier: MIT
+//!
+//! # Input sanitisation (SEC-029)
+//!
+//! Free-form merchant string fields (`contact_info`, `merchant_name`,
+//! `description`, ...) are validated here so that values containing HTML or
+//! script markup are rejected at the contract boundary.
+//!
+//! This is **defense in depth only**: the indexer → analytics → frontend
+//! pipeline must still render these fields as plain text (React's default
+//! text rendering, never `dangerouslySetInnerHTML`) and escape them in any
+//! non-React consumer. Contract-level rejection must not be relied upon as
+//! the sole protection against stored XSS.
 use soroban_sdk::{Env, String, Vec};
+
+/// Free-form string fields that are rendered in downstream systems and must
+/// therefore be screened for HTML/script markup.
+pub const FREE_FORM_FIELDS: &[&str] = &["contact_info", "merchant_name", "description"];
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ValidationIssue {
@@ -13,6 +29,26 @@ pub struct ValidationReport {
     pub issues: Vec<ValidationIssue>,
 }
 
+/// Returns `true` if `value` contains characters or sequences that could be
+/// interpreted as HTML or script markup by a downstream renderer.
+///
+/// Rejects `<`, `>`, and the case-insensitive substring `script`. Angle
+/// brackets are rejected outright because no legitimate free-form merchant
+/// field (contact info, name, description) needs them, and they are the
+/// primary vector for tag injection.
+pub fn contains_html_or_script(value: &str) -> bool {
+    if value.contains('<') || value.contains('>') {
+        return true;
+    }
+    value.to_ascii_lowercase().contains("script")
+}
+
+/// Returns `true` if `field_name` is one of the free-form fields that must be
+/// screened for HTML/script markup.
+pub fn is_free_form_field(field_name: &str) -> bool {
+    FREE_FORM_FIELDS.iter().any(|f| *f == field_name)
+}
+
 pub fn validate_payload(env: &Env, fields: &[(&str, Option<String>)]) -> ValidationReport {
     let mut issues = Vec::new(env);
 
@@ -23,6 +59,15 @@ pub fn validate_payload(env: &Env, fields: &[(&str, Option<String>)]) -> Validat
                     field: String::from_str(env, field_name),
                     message: String::from_str(env, "must not be empty"),
                 });
+            }
+            if is_free_form_field(field_name) && value.len() > 0 {
+                let raw = value.to_string();
+                if contains_html_or_script(&raw) {
+                    issues.push_back(ValidationIssue {
+                        field: String::from_str(env, field_name),
+                        message: String::from_str(env, "must not contain HTML or script markup"),
+                    });
+                }
             }
             if field_name == &"amount" && value.len() > 0 {
                 let parsed: i128 = value.to_string().parse().unwrap_or(0);
@@ -115,6 +160,64 @@ mod tests {
         assert!(s.len() <= 2);
         // Empty input yields an empty string.
         assert_eq!(sanitize_bytes(&env, &[], 8).len(), 0);
+    }
+
+    #[test]
+    fn rejects_contact_info_with_script_tag() {
+        let env = Env::default();
+        let payload = String::from_str(&env, "<script>alert('xss')</script>");
+        let report = validate_payload(&env, &[("contact_info", Some(payload))]);
+
+        assert!(!report.is_valid);
+        assert_eq!(report.issues.len(), 1);
+        assert_eq!(
+            report.issues.get(0).unwrap().message,
+            String::from_str(&env, "must not contain HTML or script markup")
+        );
+    }
+
+    #[test]
+    fn rejects_html_markup_in_other_free_form_fields() {
+        let env = Env::default();
+        let name = String::from_str(&env, "<b>Acme</b>");
+        let description = String::from_str(&env, "Visit <img src=x onerror=alert(1)>");
+        let report = validate_payload(
+            &env,
+            &[("merchant_name", Some(name)), ("description", Some(description))],
+        );
+
+        assert!(!report.is_valid);
+        assert_eq!(report.issues.len(), 2);
+    }
+
+    #[test]
+    fn rejects_script_keyword_case_insensitively() {
+        let env = Env::default();
+        let payload = String::from_str(&env, "javascript:alert(1)");
+        let report = validate_payload(&env, &[("contact_info", Some(payload))]);
+
+        assert!(!report.is_valid);
+        assert_eq!(report.issues.len(), 1);
+    }
+
+    #[test]
+    fn accepts_benign_contact_info() {
+        let env = Env::default();
+        let contact = String::from_str(&env, "contact@example.com / +1-555-0100");
+        let report = validate_payload(&env, &[("contact_info", Some(contact))]);
+
+        assert!(report.is_valid);
+        assert_eq!(report.issues.len(), 0);
+    }
+
+    #[test]
+    fn contains_html_or_script_detects_markup() {
+        assert!(contains_html_or_script("<script>alert('xss')</script>"));
+        assert!(contains_html_or_script("<b>bold</b>"));
+        assert!(contains_html_or_script("a > b"));
+        assert!(contains_html_or_script("JavaScript payload"));
+        assert!(!contains_html_or_script("contact@example.com"));
+        assert!(!contains_html_or_script("Acme Coffee Co."));
     }
 
     #[test]

@@ -569,26 +569,123 @@ fn test_contact_info_rejects_over_max_length() {
     );
 }
 
-/// An XSS payload containing angle brackets is printable ASCII and should be
-/// accepted by the contract (the contract stores what the caller provides;
-/// frontend rendering MUST escape output). This test documents the trust boundary.
+/// SEC-029: an XSS payload containing a script tag must be rejected at the
+/// contract level for both `register_merchant` and `update_merchant`.
 #[test]
-fn test_contact_info_xss_payload_is_printable_ascii_accepted_by_contract() {
+fn test_contact_info_xss_payload_rejected_on_register() {
     let (env, client) = setup();
     let merchant = Address::generate(&env);
-    // Angle brackets are printable ASCII (0x3C, 0x3E) — the contract stores them.
-    // Frontends are responsible for HTML-escaping on render.
-    let xss_attempt = String::from_str(&env, "<script>alert(1)</script>");
+    let xss_attempt = String::from_str(&env, "<script>alert('xss')</script>");
+    assert_eq!(
+        client.try_register_merchant(
+            &merchant,
+            &str(&env, "Store"),
+            &str(&env, "desc"),
+            &xss_attempt,
+            &MerchantCategory::Retail,
+            &None
+        ),
+        Err(Ok(PaymentError::InvalidInput))
+    );
+}
+
+/// SEC-029: `update_merchant` must reject a script-tag payload in `contact_info`.
+#[test]
+fn test_contact_info_xss_payload_rejected_on_update() {
+    let (env, client) = setup();
+    let merchant = Address::generate(&env);
     client.register_merchant(
         &merchant,
         &str(&env, "Store"),
         &str(&env, "desc"),
-        &xss_attempt,
+        &str(&env, "valid@email.com"),
+        &MerchantCategory::Retail,
+        &None,
+    );
+    let xss_attempt = String::from_str(&env, "<script>alert('xss')</script>");
+    assert_eq!(
+        client.try_update_merchant(
+            &merchant,
+            &str(&env, "Store"),
+            &str(&env, "desc"),
+            &xss_attempt,
+        ),
+        Err(Ok(PaymentError::InvalidInput))
+    );
+    // The stored contact_info must be unchanged after the rejected update.
+    let m = client.get_merchant(&merchant);
+    assert_eq!(m.contact_info, str(&env, "valid@email.com"));
+}
+
+/// SEC-029: benign contact info (an email address) must still be accepted.
+#[test]
+fn test_contact_info_benign_email_accepted() {
+    let (env, client) = setup();
+    let merchant = Address::generate(&env);
+    let email = str(&env, "support@example.com");
+    client.register_merchant(
+        &merchant,
+        &str(&env, "Store"),
+        &str(&env, "desc"),
+        &email,
         &MerchantCategory::Retail,
         &None,
     );
     let m = client.get_merchant(&merchant);
-    assert_eq!(m.contact_info, xss_attempt);
+    assert_eq!(m.contact_info, email);
+}
+
+/// SEC-029: other free-form string fields must also reject script tags.
+#[test]
+fn test_other_free_form_fields_reject_script_tags() {
+    let (env, client) = setup();
+    let merchant = Address::generate(&env);
+    let xss = String::from_str(&env, "<script>alert('xss')</script>");
+
+    // Merchant name
+    assert_eq!(
+        client.try_register_merchant(
+            &merchant,
+            &xss,
+            &str(&env, "desc"),
+            &str(&env, "c@c.com"),
+            &MerchantCategory::Retail,
+            &None
+        ),
+        Err(Ok(PaymentError::InvalidInput))
+    );
+
+    // Merchant description
+    assert_eq!(
+        client.try_register_merchant(
+            &merchant,
+            &str(&env, "Store"),
+            &xss,
+            &str(&env, "c@c.com"),
+            &MerchantCategory::Retail,
+            &None
+        ),
+        Err(Ok(PaymentError::InvalidInput))
+    );
+
+    // Register a valid merchant, then check update_merchant rejects script tags
+    // in name and description.
+    client.register_merchant(
+        &merchant,
+        &str(&env, "Store"),
+        &str(&env, "desc"),
+        &str(&env, "c@c.com"),
+        &MerchantCategory::Retail,
+        &None,
+    );
+    assert_eq!(
+        client.try_update_merchant(&merchant, &xss, &str(&env, "desc"), &str(&env, "c@c.com")),
+        Err(Ok(PaymentError::InvalidInput))
+    );
+    assert_eq!(
+        client.try_update_merchant(&merchant, &str(&env, "Store"), &xss, &str(&env, "c@c.com")),
+        Err(Ok(PaymentError::InvalidInput))
+    );
 }
 
 /// update_merchant must also enforce contact_info validation.
