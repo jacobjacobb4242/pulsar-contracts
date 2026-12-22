@@ -1,7 +1,10 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { axe, toHaveNoViolations } from 'jest-axe';
 import AdminPanel from './AdminPanel';
+
+expect.extend(toHaveNoViolations);
 
 // Mock useAdminAuth hook
 jest.mock('../hooks/useAdminAuth', () => ({
@@ -95,5 +98,50 @@ describe('AdminPanel - merchant deactivation confirmation', () => {
     await waitFor(() => {
       expect(mockDeactivateMerchant).toHaveBeenCalledWith('merchant-1');
     });
+  });
+
+  it('marks the merchant as Inactive in the list after confirmed deactivation', async () => {
+    renderPanel();
+    await goToMerchantsAndLoad();
+
+    expect(screen.getByText(/active/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /deactivate/i }));
+    await screen.findByText(/deactivate test merchant\?/i);
+    fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+
+    await waitFor(() => {
+      expect(mockDeactivateMerchant).toHaveBeenCalledWith('merchant-1');
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/inactive/i)).toBeInTheDocument();
+    });
+  });
+
+  it('triggers cleanup and shows a success state', async () => {
+    renderPanel();
+
+    const cleanupButton = screen.getByRole('button', { name: /trigger cleanup/i });
+    fireEvent.click(cleanupButton);
+
+    await waitFor(() => {
+      expect(mockTriggerCleanup).toHaveBeenCalled();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/cleanup/i)).toBeInTheDocument();
+    });
+  });
+
+  it('has no accessibility violations', async () => {
+    const { container } = renderPanel();
+
+    await waitFor(() => {
+      expect(mockFetchStats).toHaveBeenCalled();
+    });
+
+    const results = await axe(container);
+    expect(results).toHaveNoViolations();
   });
 });

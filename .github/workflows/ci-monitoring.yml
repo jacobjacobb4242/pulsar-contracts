@@ -1,0 +1,125 @@
+name: CI Monitoring
+
+# Monitors the CI pipeline itself.
+#
+# Triggers on `workflow_run` completion of the "CI" workflow so that we can
+# alert the team when:
+#   1. A CI run fails on the `main` branch (broken pipeline blocking all PRs).
+#   2. A CI run takes longer than the configured threshold (stuck / slow builds).
+#
+# Required repository secret:
+#   SLACK_WEBHOOK_URL - Incoming Slack webhook URL used to post alerts.
+#                       Configure under Settings > Secrets and variables > Actions.
+#                       If the secret is not set, the workflow logs a warning and
+#                       exits successfully without failing the pipeline.
+#
+# Threshold:
+#   LONG_RUN_THRESHOLD_MINUTES (default: 20) - Runs whose duration exceeds this
+#   value trigger a "long-running build" notification.
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  notify:
+    name: Notify on CI failure or long run
+    runs-on: ubuntu-latest
+    # Only act on completed runs; the workflow_run event fires on completion.
+    if: github.event.workflow_run != null
+    steps:
+      - name: Evaluate CI run and notify Slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          LONG_RUN_THRESHOLD_MINUTES: "20"
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_NAME: ${{ github.event.workflow_run.name }}
+          RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          RUN_CREATED_AT: ${{ github.event.workflow_run.created_at }}
+          RUN_UPDATED_AT: ${{ github.event.workflow_run.updated_at }}
+          RUN_STARTED_AT: ${{ github.event.workflow_run.run_started_at }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${SLACK_WEBHOOK_URL:-}" ]; then
+            echo "::warning::SLACK_WEBHOOK_URL secret is not configured; skipping Slack notification."
+            exit 0
+          fi
+
+          # Compute run duration in seconds. Prefer run_started_at when available,
+          # otherwise fall back to created_at. updated_at marks completion.
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.request
+          from datetime import datetime, timezone
+
+          def parse_ts(value):
+              if not value:
+                  return None
+              # GitHub timestamps are ISO 8601 with a trailing Z.
+              value = value.replace("Z", "+00:00")
+              return datetime.fromisoformat(value)
+
+          conclusion = os.environ.get("RUN_CONCLUSION", "")
+          event = os.environ.get("RUN_EVENT", "")
+          branch = os.environ.get("RUN_HEAD_BRANCH", "")
+          run_name = os.environ.get("RUN_NAME", "CI")
+          run_number = os.environ.get("RUN_NUMBER", "")
+          run_url = os.environ.get("RUN_URL", "")
+          repository = os.environ.get("REPOSITORY", "")
+          threshold_minutes = int(os.environ.get("LONG_RUN_THRESHOLD_MINUTES", "20"))
+
+          start = parse_ts(os.environ.get("RUN_STARTED_AT")) or parse_ts(os.environ.get("RUN_CREATED_AT"))
+          end = parse_ts(os.environ.get("RUN_UPDATED_AT"))
+
+          duration_minutes = None
+          if start and end:
+              duration_minutes = (end - start).total_seconds() / 60.0
+
+          messages = []
+
+          # 1. Failure on main branch.
+          if conclusion == "failure" and branch == "main":
+              messages.append(
+                  f":red_circle: *CI failed on `main`* ({repository})\n"
+                  f"Workflow: {run_name} #{run_number}\n"
+                  f"Run: {run_url}"
+              )
+
+          # 2. Long-running build (exceeds threshold).
+          if duration_minutes is not None and duration_minutes > threshold_minutes:
+              messages.append(
+                  f":hourglass_flowing_sand: *CI run exceeded {threshold_minutes} minutes* "
+                  f"({duration_minutes:.1f} min)\n"
+                  f"Workflow: {run_name} #{run_number} on `{branch}` (event: {event})\n"
+                  f"Conclusion: {conclusion}\n"
+                  f"Run: {run_url}"
+              )
+
+          if not messages:
+              print("No notification conditions met.")
+              sys.exit(0)
+
+          webhook_url = os.environ["SLACK_WEBHOOK_URL"]
+          for text in messages:
+              payload = json.dumps({"text": text}).encode("utf-8")
+              req = urllib.request.Request(
+                  webhook_url,
+                  data=payload,
+                  headers={"Content-Type": "application/json"},
+                  method="POST",
+              )
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  print(f"Posted Slack notification (HTTP {resp.status}).")
+          PY

@@ -2,6 +2,13 @@
 
 React + Vite UI for payers to view payment history and track refund status.
 
+> **Status: canonical / primary app.** `frontend/` is the app under active
+> development and the one new features should target. The older `dashboard/`
+> app is superseded and in maintenance mode (see `dashboard/README.md` for its
+> deprecation notice). For the full feature comparison and the migration
+> strategy, see the **Feature Parity Matrix** and **Migration Strategy**
+> sections in the [main README](../README.md).
+
 ## Setup
 
 ```bash
@@ -30,6 +37,21 @@ it.
 - Filter by status, amount range
 - Sort by date or amount (ascending/descending)
 - Refund status displayed inline per payment
+
+### Migrated from `dashboard/`
+
+The following capabilities were ported from the legacy `dashboard/` app and
+now live here:
+
+- Freighter wallet connection and account/network display
+- Payment history listing with cursor-based pagination
+- Filtering by status and amount range
+- Sorting by date or amount (ascending/descending)
+- Inline refund status per payment
+
+Any remaining `dashboard/`-only features are tracked in the feature parity
+matrix in the [main README](../README.md) and are scheduled to be migrated
+here before `dashboard/` is removed.
 
 ## Contract Type Generation
 

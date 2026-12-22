@@ -3,7 +3,13 @@
 > Scalable, secure, and decentralized smart contracts for Soroban Stellar.
 
 [![CI](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml/badge.svg)](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml)
+[![Tests](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml/badge.svg?job=test)](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml)
+[![Node Tests](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml/badge.svg?job=node-tests)](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml)
+[![Property Tests](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml/badge.svg?job=property-tests)](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml)
+[![Build](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml/badge.svg?job=build)](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml)
+[![Coverage](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml/badge.svg?job=coverage)](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+=======
 
 Pulsar is a comprehensive payment-processing smart contract for the Stellar Soroban network. It provides merchant management, payment processing with signature verification, refunds, multi-signature payments, and paginated payment history queries — all on-chain.
 
@@ -24,6 +30,9 @@ Pulsar is a comprehensive payment-processing smart contract for the Stellar Soro
 ## Table of Contents
 
 - [Overview](#overview)
+- [Web Applications](#web-applications)
+  - [Feature Parity Matrix](#feature-parity-matrix)
+  - [Migration Strategy](#migration-strategy)
 - [Prerequisites](#prerequisites)
 - [Project Structure](#project-structure)
 - [Setup](#setup)
@@ -46,6 +55,7 @@ Pulsar is a comprehensive payment-processing smart contract for the Stellar Soro
 - [Roadmap](#roadmap)
 - [Known Limitations](#known-limitations)
 - [Security](#security)
+- [CI Monitoring](#ci-monitoring)
 - [Contributing](#contributing)
 - [Code of Conduct](#code-of-conduct)
 - [License](#license)
@@ -84,6 +94,56 @@ Each on-chain operation that creates or updates contract storage consumes ledger
 | History queries | Cursor-based pagination with filtering and sorting |
 | Global stats | Admin-only aggregate payment and refund statistics |
 | Merchant stats | Per-merchant analytics with optional date filtering |
+
+---
+
+## Web Applications
+
+The repository contains two React applications. **`frontend/` is the primary and
+canonical app** — all new feature work happens there. **`dashboard/` is legacy
+and in maintenance-only mode**; it receives security and critical bug fixes
+only and will be replaced by `frontend/` (see [Migration Strategy](#migration-strategy)).
+
+| App | Stack | Status |
+|---|---|---|
+| [`frontend/`](frontend/README.md) | React + TypeScript + Tailwind CSS | **Active development — primary app** |
+| [`dashboard/`](dashboard/README.md) | React + plain JavaScript + CSS | **Legacy — maintenance mode, deprecated** |
+
+### Feature Parity Matrix
+
+| Feature | `frontend/` (primary) | `dashboard/` (legacy) | Notes |
+|---|---|---|---|
+| Merchant registration & management | ✅ | ✅ | Both apps cover the full merchant lifecycle |
+| Payment processing (signed payments) | ✅ | ✅ | |
+| Payment history & filtering | ✅ | ✅ | `frontend/` adds cursor pagination UI |
+| Refund workflow (initiate / approve / reject / execute) | ✅ | ✅ | |
+| Multi-signature payments | ✅ | ⚠️ partial | `dashboard/` lacks signer progress UI |
+| Analytics / merchant stats | ✅ | ✅ | |
+| Global stats (admin) | ✅ | ✅ | |
+| Admin config (cleanup period, archive) | ✅ | ⚠️ partial | `dashboard/` exposes archive only |
+| Subscriptions | ✅ | ❌ | Not implemented in `dashboard/` |
+| Internationalisation (i18n) | ✅ | ❌ | `frontend/` only |
+| TypeScript type safety | ✅ | ❌ | `dashboard/` is plain JS |
+| Tailwind design system | ✅ | ❌ | `dashboard/` uses hand-written CSS |
+| Automated component tests | ✅ | ⚠️ partial | |
+
+Legend: ✅ supported · ⚠️ partial · ❌ not supported
+
+### Migration Strategy
+
+**Decision: replace `dashboard/` with `frontend/`.** The two apps will not be
+maintained in parallel long-term.
+
+1. **Freeze** — `dashboard/` is in maintenance mode: security and critical bug
+   fixes only, no new features.
+2. **Close parity gaps** — the remaining `dashboard/`-only workflows (multi-sig
+   signer progress, admin archive/config UI) are ported to `frontend/`.
+3. **Redirect** — once parity is reached, `dashboard/` is marked deprecated in
+   its README and its deployment is redirected to `frontend/`.
+4. **Remove** — the `dashboard/` directory is deleted in a subsequent release.
+
+Track progress against the matrix above; any new feature must be implemented in
+`frontend/` only.
 
 ---
 
@@ -1047,6 +1107,29 @@ least 1 approving review and all CI checks passing. Direct pushes and
 force-pushes to `main` are disabled. See the
 [Branch Protection Rules](CONTRIBUTING.md#branch-protection-rules) section
 in CONTRIBUTING.md for the full list of required status checks.
+
+---
+
+## CI Monitoring
+
+The CI pipeline itself is monitored so that stuck, silently failing, or
+slow workflows do not go unnoticed and block PRs.
+
+- **Failure alerts** — a `workflow_run`-triggered workflow
+  (`.github/workflows/ci-monitor.yml`) posts a Slack notification whenever any
+  workflow fails on `main`.
+- **Long-running build alerts** — the same workflow checks the run duration and
+  alerts when a build exceeds **20 minutes**.
+- **Slack webhook** — notifications are sent to the team channel via the
+  `SLACK_WEBHOOK_URL` repository secret (configured under
+  *Settings → Secrets and variables → Actions*). If the secret is unset, the
+  monitor logs a warning and skips the notification rather than failing.
+- **Notification channel** — `#pulsar-ci` in the team Slack workspace.
+- **Badges** — per-job CI status badges (test, node-tests, property-tests,
+  build, coverage) are shown at the top of this README.
+
+See [CI Monitoring Guide](docs/CI_MONITORING.md) for setup details and
+troubleshooting.
 
 ---
 

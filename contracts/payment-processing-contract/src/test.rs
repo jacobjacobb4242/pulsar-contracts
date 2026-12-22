@@ -2434,6 +2434,44 @@ fn test_create_subscription_zero_interval_fails() {
     );
 }
 
+/// SC-071: a subscription plan with `amount = 0` must be rejected with
+/// `InvalidAmount` so no zero-value token transfers can be scheduled.
+#[test]
+fn test_create_subscription_zero_amount_fails() {
+    let (env, client) = setup();
+    let admin = Address::generate(&env);
+    let merchant = Address::generate(&env);
+    let payer = Address::generate(&env);
+    let token = create_token(&env, &admin);
+    client.set_admin(&admins(&env, &admin), &1);
+    client.register_merchant(&merchant, &str(&env, "Store"), &str(&env, "desc"), &str(&env, "c@c.com"), &MerchantCategory::Retail, &None);
+    let mut bad_plan = make_plan(&env, &token);
+    bad_plan.amount = 0;
+    assert_eq!(
+        client.try_create_subscription(&payer, &merchant, &bytes(&env, "SUB_ZERO"), &bad_plan),
+        Err(Ok(PaymentError::InvalidAmount))
+    );
+}
+
+/// SC-071: a subscription plan with a negative `amount` must be rejected with
+/// `InvalidAmount` so no negative-value token transfers can be scheduled.
+#[test]
+fn test_create_subscription_negative_amount_fails() {
+    let (env, client) = setup();
+    let admin = Address::generate(&env);
+    let merchant = Address::generate(&env);
+    let payer = Address::generate(&env);
+    let token = create_token(&env, &admin);
+    client.set_admin(&admins(&env, &admin), &1);
+    client.register_merchant(&merchant, &str(&env, "Store"), &str(&env, "desc"), &str(&env, "c@c.com"), &MerchantCategory::Retail, &None);
+    let mut bad_plan = make_plan(&env, &token);
+    bad_plan.amount = -1;
+    assert_eq!(
+        client.try_create_subscription(&payer, &merchant, &bytes(&env, "SUB_NEG"), &bad_plan),
+        Err(Ok(PaymentError::InvalidAmount))
+    );
+}
+
 #[test]
 fn test_create_subscription_inactive_merchant_fails() {
     let (env, client) = setup();
