@@ -79,6 +79,8 @@ export async function registerWebhook(
   url: string,
 ): Promise<WebhookRegistration> {
   const reg: WebhookRegistration = { merchantAddress, url, registeredAt: Date.now() };
+  // Upsert on the merchant_address primary key so only one active webhook URL
+  // is ever retained per merchant; re-registration overwrites the previous URL.
   await getPool().query(
     `INSERT INTO webhooks (merchant_address, url, registered_at)
      VALUES ($1, $2, $3)
@@ -86,6 +88,7 @@ export async function registerWebhook(
      DO UPDATE SET url = EXCLUDED.url, registered_at = EXCLUDED.registered_at`,
     [reg.merchantAddress, reg.url, reg.registeredAt],
   );
+  // Keep the in-memory cache in sync with the single active registration.
   store.set(merchantAddress, reg);
   return reg;
 }

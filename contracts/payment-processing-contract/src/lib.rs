@@ -26,6 +26,8 @@ mod prop_tests;
 mod payer_payment_history_tests;
 #[cfg(test)]
 mod feature_flag_tests;
+#[cfg(test)]
+mod global_payment_stats_tests;
 
 use alloc::vec::Vec as RustVec;
 use soroban_sdk::{

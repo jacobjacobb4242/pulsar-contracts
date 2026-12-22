@@ -784,6 +784,52 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@v4
 
+  # DOC-027: Validate that ADR filenames in docs/adr/ follow the sequential
+  # numbering convention (NNNN-slug.md). Fails if two ADRs share a number or
+  # if the numbering has gaps, so ADR references stay unambiguous.
+  adr-numbering:
+    name: ADR Numbering Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate ADR filenames are sequentially numbered
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(docs/adr/[0-9][0-9][0-9][0-9]-*.md)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::error::No ADR files matching docs/adr/NNNN-*.md were found."
+            exit 1
+          fi
+
+          numbers=()
+          for f in "${files[@]}"; do
+            base=$(basename "$f")
+            num="${base%%-*}"
+            numbers+=("$((10#$num))")
+          done
+
+          # Check for duplicate ADR numbers.
+          duplicates=$(printf '%s\n' "${numbers[@]}" | sort -n | uniq -d)
+          if [ -n "$duplicates" ]; then
+            echo "::error::Duplicate ADR numbers found: $(echo "$duplicates" | tr '\n' ' ')"
+            exit 1
+          fi
+
+          # Check for gaps in the sequence (must be 1..N with no holes).
+          sorted=$(printf '%s\n' "${numbers[@]}" | sort -n)
+          expected=1
+          for n in $sorted; do
+            if [ "$n" -ne "$expected" ]; then
+              echo "::error::ADR numbering gap detected: expected $(printf '%04d' "$expected") but found $(printf '%04d' "$n"). ADR numbers must be sequential with no gaps."
+              exit 1
+            fi
+            expected=$((expected + 1))
+          done
+
+          echo "ADR numbering OK: ${#numbers[@]} ADRs numbered 0001..$(printf '%04d' $((expected - 1)))."
+
   # SEC-008: Scheduled weekly job that refreshes the cargo-audit advisory
   # database and re-runs the audit so that newly published advisories are
   # caught within a week, independently of any code change.

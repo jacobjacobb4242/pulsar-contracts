@@ -40,6 +40,10 @@ Response `202` (pending):
 }
 ```
 
+**Rate limit:** registration is limited to **10 registrations per merchant per hour**. Exceeding the limit returns `429 Too Many Requests`.
+
+**Single active URL:** each merchant has at most one active webhook URL. Re-registering overwrites the existing registration (restarting the challenge handshake with the new URL) rather than adding an additional target.
+
 The service then delivers a `POST` to the registered URL:
 
 ```json

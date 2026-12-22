@@ -195,11 +195,38 @@ export function createRouter(rpcUrl: string, contractId: string): express.Router
     res.status(200).set("X-Health-Duration-Ms", durationMs.toString()).json(payload);
   });
 
+  // ── Webhook registration rate limit ────────────────────────────────────────
+  //
+  // Per-merchant sliding-window rate limit: 10 registrations per hour.
+  const REGISTER_RATE_LIMIT = 10;
+  const REGISTER_RATE_WINDOW_MS = 60 * 60 * 1000;
+  const registerCallTimestamps = new Map<string, number[]>();
+
+  function isRegisterRateLimited(merchantAddress: string): boolean {
+    const key = merchantAddress.toLowerCase();
+    const now = Date.now();
+    const cutoff = now - REGISTER_RATE_WINDOW_MS;
+    const recent = (registerCallTimestamps.get(key) ?? []).filter(
+      (ts) => ts > cutoff,
+    );
+    if (recent.length >= REGISTER_RATE_LIMIT) {
+      registerCallTimestamps.set(key, recent);
+      return true;
+    }
+    recent.push(now);
+    registerCallTimestamps.set(key, recent);
+    return false;
+  }
+
   // POST /webhooks — begin registration of a webhook URL for a merchant.
   //
   // Creates a pending registration and sends a challenge token to the target
   // URL.  The registration is NOT active until the target echoes the token
   // back via POST /webhooks/:merchantAddress/verify.
+  //
+  // Limited to 10 registrations per merchant per hour; exceeding the limit
+  // returns HTTP 429.  Only one active URL is stored per merchant — a
+  // re-registration overwrites the previous URL.
   router.post("/webhooks", async (req, res) => {
     const { merchantAddress, url } = req.body as { merchantAddress?: string; url?: string };
     if (!merchantAddress || !url) {
@@ -221,6 +248,14 @@ export function createRouter(rpcUrl: string, contractId: string): express.Router
     const schemeCheck = validateWebhookUrlScheme(url);
     if (!schemeCheck.ok) {
       res.status(400).json({ error: schemeCheck.error });
+      return;
+    }
+    if (isRegisterRateLimited(merchantAddress)) {
+      res.status(429).json({
+        error: "Rate limit exceeded",
+        limit: REGISTER_RATE_LIMIT,
+        windowSeconds: REGISTER_RATE_WINDOW_MS / 1000,
+      });
       return;
     }
     if (schemeCheck.insecure) {

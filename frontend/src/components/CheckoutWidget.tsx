@@ -83,6 +83,7 @@ export function CheckoutWidget({
   const resolvedNetwork: StellarNetwork = network;
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [pendingTxHash, setPendingTxHash] = useState<string | null>(null);
   const { state, execute, reset } = useContractCall<null>();
 
   async function connectWallet() {
@@ -113,7 +114,18 @@ export function CheckoutWidget({
         expires_at: Math.floor(Date.now() / 1000) + 3600,
       };
 
+      // Submit the transaction (returns the hash once accepted by the network,
+      // not yet confirmed).
       const txHash = await submitPayment({ order, payer: walletAddress });
+
+      // Show the pending state while we wait for network confirmation.
+      setPendingTxHash(txHash);
+
+      try {
+        await waitForConfirmation(txHash);
+      } finally {
+        setPendingTxHash(null);
+      }
 
       // Fire success callback inside the executor so the txHash is available
       // immediately and before React re-renders with the success state.
@@ -166,6 +178,16 @@ export function CheckoutWidget({
 
       {state.status === "success" && <SuccessBanner txHash={state.txHash} />}
       {state.status === "error" && <ErrorMessage message={state.message} />}
+      {state.status === "loading" && pendingTxHash && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center gap-2 text-sm text-[var(--color-text-muted)]"
+        >
+          <Spinner label="Waiting for network confirmation..." />
+          <span>Waiting for network confirmation...</span>
+        </div>
+      )}
 
       {state.status !== "success" && (
         <>
@@ -187,7 +209,13 @@ export function CheckoutWidget({
                 className="w-full rounded-lg bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] disabled:opacity-50 text-white py-2 px-4 text-sm font-medium transition-colors flex items-center justify-center gap-2"
               >
                 {state.status === "loading" ? (
-                  <Spinner label={t("checkout.submitting")} />
+                  <Spinner
+                    label={
+                      pendingTxHash
+                        ? "Waiting for network confirmation..."
+                        : t("checkout.submitting")
+                    }
+                  />
                 ) : (
                   t("checkout.payNow")
                 )}
@@ -226,10 +254,36 @@ const POLL_INTERVAL_MS = 2000;
 const CONFIRM_TIMEOUT_MS = 60_000;
 
 /**
- * Invoke the contract's `pay` method with the order details, sign the prepared
- * transaction via Freighter, submit it, and poll until it is confirmed.
+ * Poll `server.getTransaction` until the transaction is confirmed (SUCCESS)
+ * or fails (FAILED), or the confirmation timeout elapses.
  *
  * @returns the confirmed transaction hash.
+ */
+export async function waitForConfirmation(hash: string): Promise<string> {
+  const deadline = Date.now() + CONFIRM_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    const result = await server.getTransaction(hash);
+
+    if (result.status === SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
+      return hash;
+    }
+    if (result.status === SorobanRpc.Api.GetTransactionStatus.FAILED) {
+      throw new Error(`Transaction ${hash} failed on-chain.`);
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+  }
+
+  throw new Error(
+    `Timed out waiting for transaction ${hash} to confirm after ${CONFIRM_TIMEOUT_MS}ms.`,
+  );
+}
+
+/**
+ * Invoke the contract's `pay` method with the order details, sign the prepared
+ * transaction via Freighter, and submit it.
+ *
+ * @returns the submitted transaction hash (not yet confirmed).
  */
 export async function submitPayment(payload: {
   order: {
@@ -297,24 +351,5 @@ export async function submitPayment(payload: {
     );
   }
 
-  const hash = sendResponse.hash;
-
-  // Poll until confirmed or failed.
-  const deadline = Date.now() + CONFIRM_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    const result = await server.getTransaction(hash);
-
-    if (result.status === SorobanRpc.Api.GetTransactionStatus.SUCCESS) {
-      return hash;
-    }
-    if (result.status === SorobanRpc.Api.GetTransactionStatus.FAILED) {
-      throw new Error(`Transaction ${hash} failed on-chain.`);
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-  }
-
-  throw new Error(
-    `Timed out waiting for transaction ${hash} to confirm after ${CONFIRM_TIMEOUT_MS}ms.`,
-  );
+  return sendResponse.hash;
 }
