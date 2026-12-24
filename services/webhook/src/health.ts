@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { createServer, IncomingMessage, ServerResponse } from "http";
 import { Pool } from "pg";
 import { rpc } from "@stellar/stellar-sdk";

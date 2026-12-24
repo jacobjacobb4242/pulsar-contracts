@@ -31,6 +31,9 @@ Versions follow **MAJOR.MINOR.PATCH** semantics:
 ## [Unreleased]
 
 ### Added
+- `merchant_tier_changed` event `(merchant_address, old_tier, new_tier, changed_by)` emitted by `set_merchant_tier`; it replaces `merchant_tier_set` and is watched by the webhook listener (SC-056, closes #382).
+- License header check now covers `.ts`/`.js` files, and SPDX headers were added to existing sources (MISC-052, closes #391).
+- Tests for multisig payment expiry: signing and executing after `expires_at` are rejected, including when the signature threshold was already met (T-040, closes #438).
 - Subscription support: recurring payments with configurable billing intervals, subscription creation/cancellation, and per-subscription payment execution.
 - Merchant tiers and categories: merchants are assigned a tier (`Basic`, `Standard`, `Premium`) alongside the existing category (`Retail`, `Food`, `Services`, `Digital`, `Other`), with tier-based fee configuration.
 - Analytics service: aggregated merchant and global analytics, including revenue breakdowns, payment volume trends, and date-range queries.

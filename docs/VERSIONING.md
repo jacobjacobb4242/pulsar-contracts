@@ -84,6 +84,81 @@ data:   (u32, u32)   // (old_version, new_version)
 Because the version is bumped in the same invocation that swaps the WASM, a
 version change observed by a client always implies the code has changed.
 
+## REST API versioning
+
+The HTTP API exposed by the backend is versioned independently of the contract
+semver and the on-chain `ContractVersion` counter.
+
+### URL prefix
+
+Every REST route is prefixed with the API version:
+
+```text
+/api/v1/contracts
+/api/v1/contracts/{id}
+/api/v1/events
+```
+
+The version segment is mandatory. Unversioned paths (e.g. `/api/contracts`) are
+not supported and must not be added.
+
+### Meta endpoint
+
+`GET /api` returns the list of supported versions together with their status and
+deprecation dates, so integrators can discover the current version
+programmatically:
+
+```json
+{
+  "current": "v1",
+  "versions": [
+    {
+      "version": "v1",
+      "status": "stable",
+      "released": "2024-01-01",
+      "deprecated": null,
+      "sunset": null
+    }
+  ]
+}
+```
+
+When a new major version is introduced, its entry is added with
+`"status": "stable"` and the previous version is marked `"status": "deprecated"`
+with concrete `deprecated` and `sunset` dates.
+
+### Overlap period
+
+When `v2` is introduced, `v1` and `v2` are served **simultaneously for a
+6-month overlap period**:
+
+1. `v2` is released and listed as `current` in `GET /api`.
+2. `v1` is marked `deprecated` on the release date of `v2`.
+3. `v1` remains fully functional for 6 months; its `sunset` date is the release
+   date of `v2` plus 6 months.
+4. After the sunset date, `v1` routes are removed and requests to them return
+   `410 Gone` with a pointer to the meta endpoint.
+
+Breaking changes are only ever made in a new major version; within a version,
+changes must be backwards compatible (additive fields, new optional parameters).
+
+### Deprecation dates
+
+Deprecation and sunset dates are published in `GET /api` and in the API
+reference docs. Deprecated versions emit a `Deprecation` response header and a
+`Sunset` header (HTTP-date format) on every response:
+
+```text
+Deprecation: true
+Sunset: Sat, 01 Jul 2025 00:00:00 GMT
+```
+
+### Documentation and tests
+
+- All API reference docs and example code must use the `/api/v1/` prefix.
+- Integration tests cover the versioned endpoints, the `/api` meta endpoint, and
+  the simultaneous availability of `v1` and `v2` during the overlap period.
+
 ## Pre-release versions
 =======
 

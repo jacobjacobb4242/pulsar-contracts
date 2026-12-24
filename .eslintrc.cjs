@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /* Root ESLint configuration shared by all Node.js/TypeScript packages.
  *
  * Packages can extend this config via:

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: MIT
 // Reads contracts/payment-processing-contract/src/error.rs and regenerates:
 //   sdk/error-registry.json
 //   sdk/errors.ts

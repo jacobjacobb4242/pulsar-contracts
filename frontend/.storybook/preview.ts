@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import type { Preview } from "@storybook/react";
 
 const preview: Preview = {

@@ -369,6 +369,21 @@ pub enum DataKey {
     RefundGraceBuffer,
     WhitelistEnabled,
     Whitelist(Address),
+    /// When `true`, `process_payment` (and other payment-time entry points)
+    /// additionally require the merchant to still be present on the whitelist
+    /// at payment time, not just at registration time (SC-065).
+    ///
+    /// Whitelist enforcement semantics:
+    /// - `WhitelistEnabled` gates **registration** only. Removing an address
+    ///   from the whitelist (`Whitelist(Address)` set to `false`/removed) does
+    ///   **not** deactivate an already-registered merchant; use
+    ///   `deactivate_merchant` for that.
+    /// - `EnforceWhitelistOnPayment` (default `false`) opts into stricter
+    ///   behaviour: payments to a merchant that is no longer whitelisted are
+    ///   rejected. This is intended for deployments that treat the whitelist as
+    ///   a live trust list rather than a registration gate.
+    /// - See `docs/adr/ADR-whitelist-enforcement.md` for the full model.
+    EnforceWhitelistOnPayment,
     OrderRefundCount(Bytes),
     ArchivedPayment(Bytes),
     TokenAllowlistEnabled,
@@ -386,4 +401,13 @@ pub enum DataKey {
     /// contract upgrade; see `docs/FEATURE_FLAGS.md` for the flag API and
     /// the list of currently recognised flags.
     FeatureFlag(String),
+    /// Optional per-payer daily spend limit for a given token (MISC-047).
+    /// Keyed by `(payer, token)`; value is the maximum cumulative amount the
+    /// payer may spend per ledger day (UTC, derived from ledger timestamp).
+    PayerSpendLimit(Address, Address),
+    /// Cumulative spend for a payer/token on a specific ledger day
+    /// (MISC-047). Keyed by `(payer, token, day)` where `day` is
+    /// `ledger_timestamp / 86_400`. Because the day is part of the key, the
+    /// counter naturally resets at midnight without explicit cleanup.
+    PayerDailySpend(Address, Address, u64),
 }

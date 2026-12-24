@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useDebounce } from "../hooks/useDebounce";
 import { useSearchHistory } from "../hooks/useSearchHistory";

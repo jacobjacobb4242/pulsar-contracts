@@ -817,3 +817,60 @@ pub fn is_paused(env: &Env) -> bool {
 pub fn set_paused(env: &Env, paused: bool) {
     env.storage().instance().set(&DataKey::Paused, &paused);
 }
+
+// ── Per-payer spend limits (MISC-047) ─────────────────────────────────────────
+
+/// Return the configured daily spend limit for `payer` on `token`, if any.
+///
+/// A `None` result means no limit is enforced for that payer/token pair.
+pub fn get_payer_spend_limit(env: &Env, payer: &Address, token: &Address) -> Option<i128> {
+    let key = DataKey::PayerSpendLimit(payer.clone(), token.clone());
+    let result: Option<i128> = env.storage().persistent().get(&key);
+    if result.is_some() {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_LEDGERS);
+    }
+    result
+}
+
+/// Store (or clear, when `limit` is `None`) the daily spend limit for
+/// `payer` on `token`.
+pub fn set_payer_spend_limit(env: &Env, payer: &Address, token: &Address, limit: Option<i128>) {
+    let key = DataKey::PayerSpendLimit(payer.clone(), token.clone());
+    match limit {
+        Some(value) => {
+            env.storage().persistent().set(&key, &value);
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, TTL_THRESHOLD, TTL_LEDGERS);
+        }
+        None => {
+            env.storage().persistent().remove(&key);
+        }
+    }
+}
+
+/// Return the cumulative spend for `payer` on `token` for the current day,
+/// together with the day index it was recorded for.
+///
+/// Returns `(0, 0)` when no spend has been recorded yet.
+pub fn get_payer_daily_spend(env: &Env, payer: &Address, token: &Address) -> (u64, i128) {
+    let key = DataKey::PayerDailySpend(payer.clone(), token.clone());
+    let result: Option<(u64, i128)> = env.storage().persistent().get(&key);
+    if result.is_some() {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_LEDGERS);
+    }
+    result.unwrap_or((0, 0))
+}
+
+/// Store the cumulative spend for `payer` on `token` for the given day index.
+pub fn set_payer_daily_spend(env: &Env, payer: &Address, token: &Address, day: u64, spent: i128) {
+    let key = DataKey::PayerDailySpend(payer.clone(), token.clone());
+    env.storage().persistent().set(&key, &(day, spent));
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, TTL_THRESHOLD, TTL_LEDGERS);
+}

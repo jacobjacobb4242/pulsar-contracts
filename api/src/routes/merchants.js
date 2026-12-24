@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { Router } from "express";
 import { nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { invoke, view, validateStellarAddress } from "../contractClient.js";
@@ -5,7 +6,7 @@ import { invoke, view, validateStellarAddress } from "../contractClient.js";
 const router = Router();
 
 /**
- * POST /api/merchants
+ * POST /api/v1/merchants
  * Body: { merchant_address, name, description, contact_info, category }
  */
 router.post("/", async (req, res, next) => {
@@ -45,7 +46,7 @@ router.post("/", async (req, res, next) => {
 });
 
 /**
- * GET /api/merchants/:id
+ * GET /api/v1/merchants/:id
  */
 router.get("/:id", async (req, res, next) => {
   try {

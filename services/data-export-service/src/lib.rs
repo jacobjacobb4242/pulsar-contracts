@@ -552,4 +552,126 @@ mod tests {
         );
         assert!(result.is_ok(), "filtered count should be within limit");
     }
+
+    // ── Serialisation format tests ──────────────────────────────────────────
+
+    fn empty_filter() -> ExportFilter {
+        ExportFilter {
+            date_start:       None,
+            date_end:         None,
+            merchant_address: None,
+            payer_address:    None,
+        }
+    }
+
+    fn known_record() -> PaymentRecord {
+        PaymentRecord {
+            order_id:         "ORDER_123".into(),
+            merchant_address: "0xMERCHANT".into(),
+            payer_address:    "0xPAYER".into(),
+            token_address:    "0xTOKEN".into(),
+            amount:           123456789,
+            status:           "Completed".into(),
+            created_at:       d(2026, 6, 15),
+        }
+    }
+
+    #[test]
+    fn json_export_exact_output_for_known_record() {
+        let record = known_record();
+        let svc = ExportService::new(vec![record.clone()]);
+        let mut buf: Vec<u8> = Vec::new();
+        svc.export_streaming(ExportFormat::Json, empty_filter(), &mut buf, |_| {})
+            .unwrap();
+
+        let output = String::from_utf8(buf).unwrap();
+        let expected = format!(
+            "[\n{}\n]",
+            serde_json::to_string(&record).unwrap()
+        );
+        assert_eq!(output, expected);
+
+        // Field names, ordering and values are pinned by the exact string.
+        assert_eq!(
+            output,
+            "[\n{\"order_id\":\"ORDER_123\",\"merchant_address\":\"0xMERCHANT\",\
+             \"payer_address\":\"0xPAYER\",\"token_address\":\"0xTOKEN\",\
+             \"amount\":123456789,\"status\":\"Completed\",\
+             \"created_at\":\"2026-06-15T00:00:00Z\"}\n]"
+        );
+    }
+
+    #[test]
+    fn csv_export_header_snapshot() {
+        let svc = ExportService::new(vec![known_record()]);
+        let mut buf: Vec<u8> = Vec::new();
+        svc.export_streaming(ExportFormat::Csv, empty_filter(), &mut buf, |_| {})
+            .unwrap();
+
+        let output = String::from_utf8(buf).unwrap();
+        let mut lines = output.lines();
+        let header = lines.next().expect("CSV must have a header row");
+        assert_eq!(
+            header,
+            "order_id,merchant_address,payer_address,token_address,amount,status,created_at"
+        );
+    }
+
+    #[test]
+    fn csv_export_data_row_column_order() {
+        let svc = ExportService::new(vec![known_record()]);
+        let mut buf: Vec<u8> = Vec::new();
+        svc.export_streaming(ExportFormat::Csv, empty_filter(), &mut buf, |_| {})
+            .unwrap();
+
+        let output = String::from_utf8(buf).unwrap();
+        let data_row = output.lines().nth(1).expect("CSV must have a data row");
+        assert_eq!(
+            data_row,
+            "ORDER_123,0xMERCHANT,0xPAYER,0xTOKEN,123456789,Completed,2026-06-15T00:00:00Z"
+        );
+    }
+
+    #[test]
+    fn empty_export_csv_contains_only_header() {
+        let svc = ExportService::new(vec![]);
+        let mut buf: Vec<u8> = Vec::new();
+        svc.export_streaming(ExportFormat::Csv, empty_filter(), &mut buf, |_| {})
+            .unwrap();
+
+        let output = String::from_utf8(buf).unwrap();
+        assert_eq!(
+            output,
+            "order_id,merchant_address,payer_address,token_address,amount,status,created_at\n"
+        );
+    }
+
+    #[test]
+    fn empty_export_json_is_empty_array() {
+        let svc = ExportService::new(vec![]);
+        let mut buf: Vec<u8> = Vec::new();
+        svc.export_streaming(ExportFormat::Json, empty_filter(), &mut buf, |_| {})
+            .unwrap();
+
+        let output = String::from_utf8(buf).unwrap();
+        assert_eq!(output, "[\n\n]");
+        let parsed: Vec<serde_json::Value> = serde_json::from_str(&output).unwrap();
+        assert!(parsed.is_empty());
+    }
+
+    #[test]
+    fn export_too_large_is_returned() {
+        let records: Vec<_> = (0..4)
+            .map(|i| make_record(&format!("O_{i}"), d(2026, 1, 1)))
+            .collect();
+        let svc = ExportService::new(records).max_records(2);
+        let mut buf: Vec<u8> = Vec::new();
+        let err = svc
+            .export_streaming(ExportFormat::Csv, empty_filter(), &mut buf, |_| {})
+            .unwrap_err();
+        assert!(
+            matches!(err, DataExportError::ExportTooLarge { record_count: 4, max: 2 }),
+            "expected ExportTooLarge, got: {err}"
+        );
+    }
 }

@@ -37,6 +37,20 @@ npm install
 npm start
 ```
 
+## Running in isolation
+
+You can run the indexer on its own without starting the rest of the stack. See
+[Running Services Individually](../docs/DEVELOPMENT.md#running-services-individually)
+in `docs/DEVELOPMENT.md` for the full guide.
+
+Required environment variables (example `.env` values):
+
+```bash
+CONTRACT_ID=CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/pulsar_events
+INDEXER_API_KEY=dev-indexer-key
+```
+
 ## Schema
 
 | Column       | Type        | Description                        |

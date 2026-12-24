@@ -151,6 +151,20 @@ Set `DATABASE_URL` to the analytics database connection string. Set
 npm run dev
 ```
 
+## Running in isolation
+
+To run only the analytics service without the rest of the stack, see the
+[Running Services Individually](../../docs/DEVELOPMENT.md#running-services-individually)
+section of `docs/DEVELOPMENT.md`.
+
+Required environment variables (example `.env` values):
+
+```env
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/pulsar_analytics
+ANALYTICS_API_KEYS=dev-key-1,dev-key-2
+ANALYTICS_CACHE_TTL_SECONDS=60
+```
+
 ## Notes
 
 - The `token` column defaults to `'native'` so pre-existing payment records

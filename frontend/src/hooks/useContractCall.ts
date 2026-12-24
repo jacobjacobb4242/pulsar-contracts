@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { useState } from "react";
 import { getErrorMessage } from "../lib/contractErrors";
 import { useNotifications } from "../components/NotificationCenter";

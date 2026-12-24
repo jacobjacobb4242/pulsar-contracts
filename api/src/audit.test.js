@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 'use strict';
 
 const fs = require('fs');
@@ -26,12 +27,12 @@ describe('audit log middleware', () => {
     app.use(auditMiddleware);
 
     // Admin-equivalent endpoint that echoes the wallet address.
-    app.post('/api/merchants', (req, res) => {
+    app.post('/api/v1/merchants', (req, res) => {
       res.status(201).json({ ok: true, wallet: req.body && req.body.wallet });
     });
 
     // Another admin-equivalent endpoint.
-    app.get('/api/payments', (req, res) => {
+    app.get('/api/v1/payments', (req, res) => {
       res.status(200).json({ ok: true });
     });
   });
@@ -59,7 +60,7 @@ describe('audit log middleware', () => {
     const wallet = '0x1234567890abcdef1234567890abcdef12345678';
 
     const res = await request(app)
-      .post('/api/merchants')
+      .post('/api/v1/merchants')
       .set('X-Forwarded-For', '203.0.113.7')
       .send({ wallet });
 
@@ -82,7 +83,7 @@ describe('audit log middleware', () => {
     expect(typeof entry.ip).toBe('string');
 
     // Endpoint and method.
-    expect(entry.endpoint).toBe('/api/merchants');
+    expect(entry.endpoint).toBe('/api/v1/merchants');
     expect(entry.method).toBe('POST');
 
     // Response status.
@@ -93,7 +94,7 @@ describe('audit log middleware', () => {
   });
 
   test('logs GET requests with response status', async () => {
-    const res = await request(app).get('/api/payments');
+    const res = await request(app).get('/api/v1/payments');
 
     expect(res.status).toBe(200);
 
@@ -103,7 +104,7 @@ describe('audit log middleware', () => {
     expect(lines).toHaveLength(1);
 
     const entry = JSON.parse(lines[0]);
-    expect(entry.endpoint).toBe('/api/payments');
+    expect(entry.endpoint).toBe('/api/v1/payments');
     expect(entry.method).toBe('GET');
     expect(entry.status).toBe(200);
     expect(entry.timestamp).toBeDefined();
@@ -111,9 +112,9 @@ describe('audit log middleware', () => {
   });
 
   test('appends one line per request across multiple requests', async () => {
-    await request(app).get('/api/payments');
-    await request(app).post('/api/merchants').send({ wallet: '0xabc' });
-    await request(app).get('/api/payments');
+    await request(app).get('/api/v1/payments');
+    await request(app).post('/api/v1/merchants').send({ wallet: '0xabc' });
+    await request(app).get('/api/v1/payments');
 
     await new Promise((resolve) => setTimeout(resolve, 50));
 

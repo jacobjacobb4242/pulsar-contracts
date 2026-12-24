@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 const request = require('supertest');
 
 // Use a low limit so the test runs quickly.
@@ -13,7 +14,7 @@ jest.mock('../services/paymentService', () => ({
 
 const app = require('../app');
 
-describe('POST /api/payments rate limiting', () => {
+describe('POST /api/v1/payments rate limiting', () => {
   const limit = parseInt(process.env.RATE_LIMIT_PAYMENTS_RPM, 10);
 
   const validPayload = {
@@ -27,7 +28,7 @@ describe('POST /api/payments rate limiting', () => {
     // Send requests up to the limit; these should not be rate limited.
     for (let i = 0; i < limit; i += 1) {
       const res = await request(app)
-        .post('/api/payments')
+        .post('/api/v1/payments')
         .set('X-Forwarded-For', '203.0.113.10')
         .send(validPayload);
 
@@ -36,7 +37,7 @@ describe('POST /api/payments rate limiting', () => {
 
     // The next request should exceed the limit.
     const limitedRes = await request(app)
-      .post('/api/payments')
+      .post('/api/v1/payments')
       .set('X-Forwarded-For', '203.0.113.10')
       .send(validPayload);
 
@@ -49,13 +50,13 @@ describe('POST /api/payments rate limiting', () => {
     // Exhaust the limit for one IP.
     for (let i = 0; i < limit; i += 1) {
       await request(app)
-        .post('/api/payments')
+        .post('/api/v1/payments')
         .set('X-Forwarded-For', '198.51.100.20')
         .send(validPayload);
     }
 
     const blockedRes = await request(app)
-      .post('/api/payments')
+      .post('/api/v1/payments')
       .set('X-Forwarded-For', '198.51.100.20')
       .send(validPayload);
 
@@ -63,7 +64,7 @@ describe('POST /api/payments rate limiting', () => {
 
     // A different IP should still be allowed.
     const otherIpRes = await request(app)
-      .post('/api/payments')
+      .post('/api/v1/payments')
       .set('X-Forwarded-For', '198.51.100.21')
       .send(validPayload);
 

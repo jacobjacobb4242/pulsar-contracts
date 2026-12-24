@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * Formats a raw stroop amount into a human-readable decimal string.
  *

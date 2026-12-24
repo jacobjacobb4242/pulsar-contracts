@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import React, { useState } from "react";
 import { Spinner } from "./ContractCallStatus";
 import { EmptyList } from "./EmptyState/EmptyList";

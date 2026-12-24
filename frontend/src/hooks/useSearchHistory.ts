@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { useCallback, useEffect, useState } from "react";
 
 const STORAGE_KEY = "pulsar_search_history";

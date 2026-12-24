@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * useCancellable — React hook that provides an AbortSignal tied to component lifetime.
  *

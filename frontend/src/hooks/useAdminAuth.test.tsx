@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { renderHook, act } from "@testing-library/react";
 import { useAdminAuth } from "./useAdminAuth";
 

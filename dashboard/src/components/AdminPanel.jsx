@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import React, { useState, useEffect, useCallback } from 'react';
 import './AdminPanel.css';
 

@@ -25,3 +25,11 @@ let cache = MemoryCache::new(1_000);
 cache.set("merchant:123".to_string(), b"data".to_vec(), 3600).unwrap();
 let cached = cache.get(&"merchant:123".to_string()).unwrap();
 ```
+
+## Eviction policy
+
+`MemoryCache` is bounded: the `max_entries` argument passed to `MemoryCache::new(max_entries)` sets the maximum number of entries the cache may hold at any time. When inserting a new entry would exceed this limit, the cache evicts the least-recently-used (LRU) entry to make room. Both `get` and `set` operations mark an entry as recently used, so entries that are accessed frequently are kept while entries that have not been touched for the longest time are evicted first.
+
+Evictions are reported through the cache metrics: each evicted entry increments the `evictions` counter exposed via `CacheMetrics::evictions`. This allows callers to monitor cache pressure and tune `max_entries` accordingly.
+
+Choose a `max_entries` value that reflects the expected working set of your workload; a value that is too small will cause frequent evictions and reduced hit rates, while a value that is too large will increase memory usage.

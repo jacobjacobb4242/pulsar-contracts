@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * Dead Letter Queue (DLQ) for permanently failed webhook deliveries.
  *

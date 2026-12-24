@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * alerts.js — Alert dispatcher for the Pulsar contract monitor.
  *
@@ -10,6 +11,44 @@
 "use strict";
 
 const config = require("./config");
+
+/**
+ * Redact a URL so only its host (domain) is shown, hiding path/query/token.
+ *
+ * @param {string} url
+ * @returns {string}
+ */
+function redactUrl(url) {
+  if (!url || typeof url !== "string") return "[redacted]";
+  try {
+    const parsed = new URL(url);
+    return `${parsed.protocol}//${parsed.host}/[redacted]`;
+  } catch {
+    return "[redacted]";
+  }
+}
+
+/**
+ * Recursively redact sensitive keys from a payload object before logging.
+ *
+ * @param {*} value
+ * @returns {*}
+ */
+function redactSensitive(value) {
+  if (Array.isArray(value)) return value.map(redactSensitive);
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (/secret|token|password|webhook|apikey|api_key|authorization/i.test(k)) {
+        out[k] = "[redacted]";
+      } else {
+        out[k] = redactSensitive(v);
+      }
+    }
+    return out;
+  }
+  return value;
+}
 
 /**
  * Fire an alert.
@@ -28,9 +67,12 @@ async function alert(type, message, data = {}) {
     timestamp: new Date().toISOString(),
   };
 
-  // Always log to stdout.
+  // Always log to stdout (redact any sensitive fields in the data payload).
   const prefix = type === "info" ? "[INFO]" : "[ALERT]";
-  console.log(`${prefix} [${type}] ${message}`, JSON.stringify(data));
+  console.log(
+    `${prefix} [${type}] ${message}`,
+    JSON.stringify(redactSensitive(data))
+  );
 
   // Optionally POST to a webhook, with retries.
   if (config.alertWebhookUrl) {
@@ -62,7 +104,9 @@ async function alert(type, message, data = {}) {
 
       if (attempt < MAX_ATTEMPTS) {
         console.error(
-          `[alerts] Webhook retry ${attempt}/${MAX_ATTEMPTS} after failure: ${lastError.message}`
+          `[alerts] Webhook retry ${attempt}/${MAX_ATTEMPTS} to ${redactUrl(
+            config.alertWebhookUrl
+          )} after failure: ${lastError.message}`
         );
         await sleep(RETRY_DELAY_MS);
       }
@@ -70,11 +114,13 @@ async function alert(type, message, data = {}) {
 
     if (lastError) {
       console.error(
-        `[alerts] Webhook alert failed after ${MAX_ATTEMPTS} attempts, alert dropped:`,
+        `[alerts] Webhook alert to ${redactUrl(
+          config.alertWebhookUrl
+        )} failed after ${MAX_ATTEMPTS} attempts, alert dropped:`,
         lastError.message
       );
     }
   }
 }
 
-module.exports = { alert };
+module.exports = { alert, redactUrl, redactSensitive };

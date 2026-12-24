@@ -1,0 +1,47 @@
+# CODEOWNERS
+# This file defines code owners for the repository.
+# Code owners are automatically requested for review when someone opens a pull request
+# that modifies code they own.
+#
+# For more information, see:
+# https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+# Default owners for everything in the repo.
+# These owners will be the default owners for everything in the repo unless a later
+# match takes precedence.
+*                       @org/maintainers
+
+# Contracts
+/contracts/             @org/contract-maintainers
+/contracts/**           @org/contract-maintainers
+
+# Services / backend
+/services/              @org/backend-maintainers
+/services/**            @org/backend-maintainers
+
+# DevOps / CI / GitHub configuration
+/.github/               @org/devops-maintainers
+/.github/**             @org/devops-maintainers
+
+# Documentation
+/docs/                  @org/devops-maintainers
+/docs/**                @org/devops-maintainers
+*.md                    @org/devops-maintainers
+
+# Build and dependency configuration
+package.json            @org/devops-maintainers
+package-lock.json       @org/devops-maintainers
+yarn.lock               @org/devops-maintainers
+Dockerfile              @org/devops-maintainers
+docker-compose.yml      @org/devops-maintainers
+Makefile                @org/devops-maintainers
+
+# Tests
+/tests/                 @org/backend-maintainers
+/tests/**               @org/backend-maintainers
+**/*.test.*             @org/backend-maintainers
+**/*.spec.*             @org/backend-maintainers
+
+# Scripts
+/scripts/               @org/devops-maintainers
+/scripts/**             @org/devops-maintainers
