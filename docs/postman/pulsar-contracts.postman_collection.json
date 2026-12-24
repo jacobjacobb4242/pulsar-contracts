@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Pulsar Contracts - Off-chain Services",
-    "description": "Manual API testing collection for Pulsar's off-chain services: the webhook service, the analytics service, and the indexer's REST API. Import this file into Postman, or open it directly in Bruno via its Postman-import support.\n\nEnvironment variables used (set them in a Postman environment named e.g. 'local'):\n- webhookBaseUrl (default http://localhost:3002)\n- analyticsBaseUrl (default http://localhost:3100)\n- indexerBaseUrl (default http://localhost:3001)\n- merchantAddress (a Stellar/Soroban address used as the test merchant)\n- dlqEntryId (populated after listing DLQ entries, used by the replay/discard requests)",
+    "description": "Manual API testing collection for Pulsar's off-chain services: the webhook service, the analytics service, and the indexer's REST API. Import this file into Postman, or open it directly in Bruno via its Postman-import support.\n\nAll REST endpoints are versioned under /api/v1/. The unversioned /api meta endpoint lists supported versions and their deprecation dates.\n\nEnvironment variables used (set them in a Postman environment named e.g. 'local'):\n- webhookBaseUrl (default http://localhost:3002)\n- analyticsBaseUrl (default http://localhost:3100)\n- indexerBaseUrl (default http://localhost:3001)\n- merchantAddress (a Stellar/Soroban address used as the test merchant)\n- dlqEntryId (populated after listing DLQ entries, used by the replay/discard requests)",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -12,6 +12,19 @@
     { "key": "dlqEntryId", "value": "" }
   ],
   "item": [
+    {
+      "name": "API Meta",
+      "item": [
+        {
+          "name": "List supported API versions",
+          "request": {
+            "method": "GET",
+            "url": "{{indexerBaseUrl}}/api",
+            "description": "Meta endpoint listing supported API versions (e.g. v1, v2) together with their deprecation dates. Use this to discover which versioned prefixes (/api/v1/, /api/v2/) are currently available."
+          }
+        }
+      ]
+    },
     {
       "name": "Webhook Service",
       "item": [
@@ -51,7 +64,7 @@
           "name": "Register webhook (reachable URL)",
           "request": {
             "method": "POST",
-            "url": "{{webhookBaseUrl}}/webhooks",
+            "url": "{{webhookBaseUrl}}/api/v1/webhooks",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
@@ -68,7 +81,7 @@
           "name": "Register webhook (missing fields - 400)",
           "request": {
             "method": "POST",
-            "url": "{{webhookBaseUrl}}/webhooks",
+            "url": "{{webhookBaseUrl}}/api/v1/webhooks",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": { "mode": "raw", "raw": "{\n  \"merchantAddress\": \"{{merchantAddress}}\"\n}" },
             "description": "Omits 'url' to exercise the 400 validation path."
@@ -78,7 +91,7 @@
           "name": "Get webhook registration",
           "request": {
             "method": "GET",
-            "url": "{{webhookBaseUrl}}/webhooks/{{merchantAddress}}",
+            "url": "{{webhookBaseUrl}}/api/v1/webhooks/{{merchantAddress}}",
             "description": "Returns 404 if no webhook has been registered for this merchant."
           }
         },
@@ -86,7 +99,7 @@
           "name": "Delete webhook registration",
           "request": {
             "method": "DELETE",
-            "url": "{{webhookBaseUrl}}/webhooks/{{merchantAddress}}",
+            "url": "{{webhookBaseUrl}}/api/v1/webhooks/{{merchantAddress}}",
             "description": "Returns 204 on success, 404 if nothing was registered."
           }
         },
@@ -95,7 +108,7 @@
           "request": {
             "method": "GET",
             "url": {
-              "raw": "{{webhookBaseUrl}}/admin/dlq?url_prefix=https://",
+              "raw": "{{webhookBaseUrl}}/api/v1/admin/dlq?url_prefix=https://",
               "query": [{ "key": "url_prefix", "value": "https://" }]
             },
             "description": "Lists failed webhook deliveries (newest first). Optional url_prefix filters by target URL. Copy an 'id' from the response into the dlqEntryId collection variable to use the replay/discard requests below."
@@ -103,13 +116,13 @@
         },
         {
           "name": "Admin - inspect single DLQ entry",
-          "request": { "method": "GET", "url": "{{webhookBaseUrl}}/admin/dlq/{{dlqEntryId}}" }
+          "request": { "method": "GET", "url": "{{webhookBaseUrl}}/api/v1/admin/dlq/{{dlqEntryId}}" }
         },
         {
           "name": "Admin - replay DLQ entry",
           "request": {
             "method": "POST",
-            "url": "{{webhookBaseUrl}}/admin/dlq/{{dlqEntryId}}/replay",
+            "url": "{{webhookBaseUrl}}/api/v1/admin/dlq/{{dlqEntryId}}/replay",
             "description": "Re-attempts delivery of a dead-lettered webhook. Removes the entry from the DLQ on success (200); on failure returns 502 and the entry remains for further retry."
           }
         },
@@ -117,7 +130,7 @@
           "name": "Admin - discard DLQ entry",
           "request": {
             "method": "DELETE",
-            "url": "{{webhookBaseUrl}}/admin/dlq/{{dlqEntryId}}",
+            "url": "{{webhookBaseUrl}}/api/v1/admin/dlq/{{dlqEntryId}}",
             "description": "Permanently discards a failed delivery without replaying it."
           }
         }
@@ -130,7 +143,7 @@
           "name": "Health (DB connectivity)",
           "request": {
             "method": "GET",
-            "url": "{{analyticsBaseUrl}}/analytics/health",
+            "url": "{{analyticsBaseUrl}}/api/v1/analytics/health",
             "description": "Runs SELECT 1 against the database. Returns 200 when reachable, 503 when the database connection fails (e.g. connection refused/timeout), 500 for other errors."
           }
         },
@@ -138,7 +151,7 @@
           "name": "Summary",
           "request": {
             "method": "GET",
-            "url": "{{analyticsBaseUrl}}/analytics/summary",
+            "url": "{{analyticsBaseUrl}}/api/v1/analytics/summary",
             "description": "Aggregate payment/refund counts, volumes, average transaction value, refund rate, and top 10 merchants by volume."
           }
         },
@@ -147,7 +160,7 @@
           "request": {
             "method": "GET",
             "url": {
-              "raw": "{{analyticsBaseUrl}}/analytics/trends?startDate=2024-01-01&endDate=2026-01-01",
+              "raw": "{{analyticsBaseUrl}}/api/v1/analytics/trends?startDate=2024-01-01&endDate=2026-01-01",
               "query": [
                 { "key": "startDate", "value": "2024-01-01" },
                 { "key": "endDate", "value": "2026-01-01" }
@@ -161,7 +174,7 @@
           "request": {
             "method": "GET",
             "url": {
-              "raw": "{{analyticsBaseUrl}}/analytics/segments?startDate=2024-01-01&endDate=2026-01-01",
+              "raw": "{{analyticsBaseUrl}}/api/v1/analytics/segments?startDate=2024-01-01&endDate=2026-01-01",
               "query": [
                 { "key": "startDate", "value": "2024-01-01" },
                 { "key": "endDate", "value": "2026-01-01" }
@@ -175,7 +188,7 @@
           "request": {
             "method": "GET",
             "url": {
-              "raw": "{{analyticsBaseUrl}}/analytics/custom-report?metric=payments&startDate=2024-01-01&endDate=2026-01-01",
+              "raw": "{{analyticsBaseUrl}}/api/v1/analytics/custom-report?metric=payments&startDate=2024-01-01&endDate=2026-01-01",
               "query": [
                 { "key": "metric", "value": "payments" },
                 { "key": "startDate", "value": "2024-01-01" },
@@ -190,7 +203,7 @@
           "request": {
             "method": "GET",
             "url": {
-              "raw": "{{analyticsBaseUrl}}/analytics/tokens?startDate=2024-01-01&endDate=2026-01-01",
+              "raw": "{{analyticsBaseUrl}}/api/v1/analytics/tokens?startDate=2024-01-01&endDate=2026-01-01",
               "query": [
                 { "key": "startDate", "value": "2024-01-01" },
                 { "key": "endDate", "value": "2026-01-01" }
@@ -203,7 +216,7 @@
           "request": {
             "method": "GET",
             "url": {
-              "raw": "{{analyticsBaseUrl}}/analytics/timeseries?granularity=day&startDate=2024-01-01&endDate=2026-01-01",
+              "raw": "{{analyticsBaseUrl}}/api/v1/analytics/timeseries?granularity=day&startDate=2024-01-01&endDate=2026-01-01",
               "query": [
                 { "key": "granularity", "value": "day" },
                 { "key": "startDate", "value": "2024-01-01" },
@@ -223,7 +236,7 @@
           "request": {
             "method": "GET",
             "url": {
-              "raw": "{{indexerBaseUrl}}/events?limit=50&offset=0",
+              "raw": "{{indexerBaseUrl}}/api/v1/events?limit=50&offset=0",
               "query": [
                 { "key": "limit", "value": "50" },
                 { "key": "offset", "value": "0" },
@@ -237,8 +250,8 @@
           "name": "List events by type (path param)",
           "request": {
             "method": "GET",
-            "url": "{{indexerBaseUrl}}/events/payment_received",
-            "description": "Convenience route equivalent to /events?type=payment_received, capped at 50 rows."
+            "url": "{{indexerBaseUrl}}/api/v1/events/payment_received",
+            "description": "Convenience route equivalent to /api/v1/events?type=payment_received, capped at 50 rows."
           }
         }
       ]

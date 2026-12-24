@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { rpc, xdr } from "@stellar/stellar-sdk";
 import { randomUUID } from "crypto";
 import { allWebhooks } from "./store";
@@ -14,6 +15,7 @@ const WATCHED_EVENTS = new Set([
   "multisig_initiated",
   "multisig_signed",
   "multisig_executed",
+  "merchant_tier_changed",
 ]);
 
 const MAX_CONSECUTIVE_FAILURES = 3;

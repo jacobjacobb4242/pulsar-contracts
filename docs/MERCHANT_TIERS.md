@@ -56,8 +56,20 @@ records the *result* of that review as a tier.
    matches the multi-sig authorization used by other admin-only calls
    (`set_whitelist_mode`, `approve_merchant_registration`, etc.), so a single
    compromised admin key cannot upgrade a merchant's tier on its own.
-3. The contract emits a `merchant_tier_set` event with payload
-   `(merchant_address, tier)` so the change is auditable off-chain.
+3. The contract emits a `merchant_tier_changed` event (SC-056) so the change
+   is auditable off-chain:
+
+   | | |
+   |---|---|
+   | Topic | `("merchant_tier_changed",)` |
+   | Payload | `(merchant_address, old_tier, new_tier, changed_by)` |
+
+   `old_tier` / `new_tier` are `MerchantTier` values, and `changed_by` is the
+   first admin address of the quorum that authorised the call. The event is
+   emitted for every successful call, including downgrades. It replaces the
+   earlier `merchant_tier_set` event, which carried only the new tier. The
+   webhook listener (`services/webhook`) watches `merchant_tier_changed`, and
+   the indexer stores it with all other contract events.
 4. A merchant's current tier can be read at any time with:
 
    ```text

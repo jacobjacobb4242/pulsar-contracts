@@ -245,8 +245,19 @@ export function createAnalyticsRouter(databaseUrl: string): express.Router {
           ORDER BY 1`,
         [start, end]
       );
-      return { trends: rows };
+      const recordCount = rows.reduce(
+        (sum, row) => sum + Number(row.payment_count ?? 0),
+        0
+      );
+      return {
+        trends: rows,
+        meta: { start, end, record_count: recordCount },
+      };
     });
+    if (result.meta.record_count === 0) {
+      res.status(204).end();
+      return;
+    }
     res.json(result);
   }));
 

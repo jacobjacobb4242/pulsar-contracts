@@ -106,7 +106,7 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
-      - name: Check license headers
+      - name: Check license headers (Rust, TypeScript, JavaScript)
         run: bash scripts/check-license-headers.sh
 
       - name: Clippy
@@ -156,7 +156,13 @@ jobs:
 
       - name: Run tests
         working-directory: ${{ matrix.package }}
-        run: npm test
+        run: |
+          if [ "${{ matrix.package }}" = "dashboard" ]; then
+            # T-034: run dashboard tests (including RefundManager.test.jsx) non-interactively.
+            npm test -- --watchAll=false
+          else
+            npm test
+          fi
 
       - name: Write test summary
         if: always()
@@ -212,17 +218,29 @@ jobs:
         # Runs only the prop_ prefixed tests from prop_tests.rs with 512 cases.
         # Set PROPTEST_CASES to a higher value to increase coverage in nightly/
         # scheduled runs. See docs/fuzz-and-property-tests.md.
+        # T-033: includes prop_subscription_interval_enforcement.
         run: cargo test prop_ --all-features --locked
         working-directory: contracts/payment-processing-contract
         env:
           PROPTEST_CASES: 512
 
+      - name: Run data-export-service tests
+        # T-036: serialisation format tests (JSON/CSV) for data-export-service.
+        run: cargo test -p data-export-service --locked
+
   build:
     name: Build WASM
     runs-on: ubuntu-latest
     needs: test
+    permissions:
+      contents: read
+      pull-requests: write  # required to post the WASM size delta comment on PRs
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history so the base branch ref can be checked out for the
+          # size-delta comparison on pull_request events.
+          fetch-depth: 0
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -249,10 +267,15 @@ jobs:
         run: cargo build --target wasm32-unknown-unknown --release --locked
         working-directory: contracts/payment-processing-contract
 
-      # DO-003: Gate on WASM binary size to catch regressions before they hit
-      # Soroban's hard limit (~128 KB). Hard fail >100 KB, warn at >80 KB.
+      # MISC-055: Gate on WASM binary size on every PR as well as main pushes.
+      # Hard fail >100 KB, warn (non-blocking) between 80–100 KB, and post a PR
+      # comment showing the size delta against the base branch.
       - name: Check WASM binary size
+        id: wasm-size
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           WASM=target/wasm32-unknown-unknown/release/payment_processing_contract.wasm
           SIZE=$(wc -c < "$WASM")
           # Use awk for a decimal KB value (e.g. 73.4 KB) instead of truncated integer division.
@@ -266,16 +289,107 @@ jobs:
           elif [ "$SIZE" -gt "$WARN_LIMIT" ]; then
             STATUS="⚠️ Above 80 KB warning threshold"
           fi
+
+          # On pull_request events, build the base branch WASM to compute the delta.
+          BASE_SIZE=""
+          BASE_KB=""
+          DELTA_LINE=""
+          if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
+            BASE_SHA="${{ github.event.pull_request.base.sha }}"
+            if [ -z "$BASE_SHA" ]; then
+              BASE_SHA=$(git rev-parse origin/${{ github.event.pull_request.base.ref }} 2>/dev/null || true)
+            fi
+            if [ -n "$BASE_SHA" ]; then
+              echo "Building base branch WASM at ${BASE_SHA} for size delta..."
+              BASE_DIR=$(mktemp -d)
+              if git worktree add --detach "$BASE_DIR" "$BASE_SHA" >/dev/null 2>&1; then
+                if (cd "$BASE_DIR/contracts/payment-processing-contract" \
+                    && cargo build --target wasm32-unknown-unknown --release --locked >/dev/null 2>&1); then
+                  BASE_WASM="$BASE_DIR/contracts/payment-processing-contract/target/wasm32-unknown-unknown/release/payment_processing_contract.wasm"
+                  if [ -f "$BASE_WASM" ]; then
+                    BASE_SIZE=$(wc -c < "$BASE_WASM")
+                    BASE_KB=$(awk "BEGIN { printf \"%.1f\", $BASE_SIZE / 1024 }")
+                    DELTA=$((SIZE - BASE_SIZE))
+                    DELTA_KB=$(awk "BEGIN { printf \"%.1f\", $DELTA / 1024 }")
+                    if [ "$DELTA" -gt 0 ]; then
+                      DELTA_LINE="+${DELTA_KB} KB (+${DELTA} bytes)"
+                    elif [ "$DELTA" -lt 0 ]; then
+                      DELTA_LINE="${DELTA_KB} KB (${DELTA} bytes)"
+                    else
+                      DELTA_LINE="0.0 KB (no change)"
+                    fi
+                  fi
+                else
+                  echo "::warning::Could not build base branch WASM; skipping size delta."
+                fi
+                git worktree remove --force "$BASE_DIR" >/dev/null 2>&1 || true
+              else
+                echo "::warning::Could not check out base ref ${BASE_SHA}; skipping size delta."
+              fi
+              rm -rf "$BASE_DIR"
+            fi
+          fi
+
           echo "## WASM Size Report" >> "$GITHUB_STEP_SUMMARY"
           echo "| Field | Value |" >> "$GITHUB_STEP_SUMMARY"
           echo "|-------|-------|" >> "$GITHUB_STEP_SUMMARY"
           echo "| File | payment_processing_contract.wasm |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Size | ${SIZE_KB} KB (${SIZE} bytes) |" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$BASE_SIZE" ]; then
+            echo "| Base branch size | ${BASE_KB} KB (${BASE_SIZE} bytes) |" >> "$GITHUB_STEP_SUMMARY"
+            echo "| Delta | ${DELTA_LINE} |" >> "$GITHUB_STEP_SUMMARY"
+          fi
           echo "| Hard limit | 100 KB (102400 bytes) |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Warning threshold | 80 KB (81920 bytes) |" >> "$GITHUB_STEP_SUMMARY"
           echo "| % of hard limit | ${PCT}% |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Status | ${STATUS} |" >> "$GITHUB_STEP_SUMMARY"
           echo "WASM size: ${SIZE_KB} KB (${SIZE} bytes) — ${PCT}% of 100 KB hard limit"
+
+          # Post / update a PR comment with the size report on pull_request events.
+          if [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
+            MARKER="<!-- wasm-size-report -->"
+            BODY="${MARKER}
+          ## 📦 WASM Binary Size Report
+
+          | Field | Value |
+          |-------|-------|
+          | Current size | ${SIZE_KB} KB (${SIZE} bytes) |"
+            if [ -n "$BASE_SIZE" ]; then
+              BODY="${BODY}
+          | Base branch size | ${BASE_KB} KB (${BASE_SIZE} bytes) |
+          | Delta | ${DELTA_LINE} |"
+            else
+              BODY="${BODY}
+          | Base branch size | _unavailable_ |
+          | Delta | _unavailable_ |"
+            fi
+            BODY="${BODY}
+          | % of 100 KB hard limit | ${PCT}% |
+          | Status | ${STATUS} |"
+
+            PR_NUMBER="${{ github.event.pull_request.number }}"
+            API_URL="${GITHUB_API_URL:-https://api.github.com}/repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments"
+            EXISTING_ID=$(curl -sS -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "${API_URL}?per_page=100" \
+              | jq -r --arg marker "$MARKER" '.[] | select(.body | contains($marker)) | .id' | head -1 || true)
+            if [ -n "$EXISTING_ID" ] && [ "$EXISTING_ID" != "null" ]; then
+              curl -sS -X PATCH \
+                -H "Authorization: Bearer ${GH_TOKEN}" \
+                -H "Accept: application/vnd.github+json" \
+                -d "$(jq -n --arg body "$BODY" '{body: $body}')" \
+                "${GITHUB_API_URL:-https://api.github.com}/repos/${GITHUB_REPOSITORY}/issues/comments/${EXISTING_ID}" >/dev/null
+              echo "Updated existing WASM size PR comment (${EXISTING_ID})."
+            else
+              curl -sS -X POST \
+                -H "Authorization: Bearer ${GH_TOKEN}" \
+                -H "Accept: application/vnd.github+json" \
+                -d "$(jq -n --arg body "$BODY" '{body: $body}')" \
+                "${API_URL}" >/dev/null
+              echo "Posted WASM size PR comment."
+            fi
+          fi
+
           if [ "$SIZE" -gt "$HARD_LIMIT" ]; then
             echo "::error::WASM binary exceeds 100 KB limit (${SIZE_KB} KB / ${SIZE} bytes). Reduce contract size before merging."
             exit 1
@@ -592,6 +706,32 @@ jobs:
             exit 1
           fi
 
+  # FE-055: useWallet logic lives in a single shared source (sdk/src/useWallet.ts).
+  # Fail CI if a duplicate `useWallet` implementation is reintroduced in the
+  # frontend or dashboard apps, so wallet behaviour cannot silently diverge.
+  wallet-hook-dedup:
+    name: Wallet hook not duplicated
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fail if useWallet is re-implemented outside sdk/src/useWallet.ts
+        run: |
+          set -euo pipefail
+          if [ ! -f sdk/src/useWallet.ts ]; then
+            echo "::error::sdk/src/useWallet.ts is missing — the shared wallet hook must live in the SDK."
+            exit 1
+          fi
+          MATCHES=$(grep -rnE 'export[[:space:]]+(async[[:space:]]+)?(function|const)[[:space:]]+useWallet\b' \
+            frontend dashboard --include='*.ts' --include='*.tsx' --include='*.js' --include='*.jsx' \
+            --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=build || true)
+          if [ -n "$MATCHES" ]; then
+            echo "::error::Duplicate useWallet implementation found outside sdk/src/useWallet.ts. Import the shared hook from the SDK instead (see issue FE-055)."
+            echo "$MATCHES"
+            exit 1
+          fi
+          echo "No duplicated useWallet implementations found."
+
   # FE-050: frontend/src/contract.ts is generated from the contract ABI via
   # `stellar contract bindings typescript` (see frontend/README.md). Fail CI
   # if the committed file has drifted from what the ABI would generate, so
@@ -783,6 +923,162 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+  # DO-036: Label pull requests by size (small/medium/large/xl) based on the
+  # number of changed lines and post a warning comment when a PR exceeds 400
+  # changed+added lines. Runs only on pull_request events.
+  pr-size-labeler:
+    name: PR Size Labeler
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Label PR by size
+        uses: codelytv/pr-size-labeler@v1
+        with:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          xs_label: 'size/small'
+          xs_max_size: '50'
+          s_label: 'size/small'
+          s_max_size: '200'
+          m_label: 'size/medium'
+          m_max_size: '400'
+          l_label: 'size/large'
+          l_max_size: '800'
+          xl_label: 'size/xl'
+          fail_if_xl: 'false'
+          message_if_xl: >
+            This PR exceeds 400 changed+added lines and is considered oversized.
+            Large PRs are hard to review and slow the merge process — please
+            consider splitting it into smaller, focused PRs. See CONTRIBUTING.md
+            for PR size guidance.
+          files_to_ignore: |
+            package-lock.json
+            Cargo.lock
+            *.lock
+
+  # T-037: Concurrency tests for the cache-layer service. Runs the cache-layer
+  # test suite (including the concurrent access / LRU eviction tests) on every
+  # push and PR, and additionally runs the suite under the thread sanitizer on
+  # the nightly schedule to detect data races.
+  cache-layer-tests:
+    name: Cache Layer Concurrency Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Get rustc version
+        id: rustc-version
+        run: echo "version=$(rustc --version | tr ' ' '-')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-cache-layer-${{ steps.rustc-version.outputs.version }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-cache-layer-${{ steps.rustc-version.outputs.version }}-
+            ${{ runner.os }}-cargo-cache-layer-
+
+      - name: Run cache-layer tests
+        run: cargo test --all-features --locked
+        working-directory: services/cache-layer
+
+      # T-037: Thread sanitizer run (nightly only, since -Z flags require a
+      # nightly toolchain). Detects data races in the concurrent access tests.
+      - name: Install Rust nightly
+        if: github.event_name == 'schedule'
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+
+      - name: Run cache-layer tests under ThreadSanitizer
+        if: github.event_name == 'schedule'
+        working-directory: services/cache-layer
+        env:
+          RUSTFLAGS: "-Z sanitizer=thread"
+          RUSTDOCFLAGS: "-Z sanitizer=thread"
+        run: cargo test --all-features --locked --target x86_64-unknown-linux-gnu
+
+  # SEC-024: Secrets scanning on every push and pull request to prevent
+  # accidental credential commits (Stellar secret keys, API tokens, DB
+  # passwords). Uses gitleaks with a repo-level allowlist for known false
+  # positives (example/test keys). See SECURITY.md for details.
+  secrets-scan:
+    name: Secrets Scan (gitleaks)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # full history so gitleaks can scan all commits
+
+      - name: Run gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+          GITLEAKS_ENABLE_SUMMARY: true
+
+  # SEC-025: Scan the development Dockerfile for CRITICAL findings, including
+  # root-user detection (DS002). Fails the job on any CRITICAL finding.
+  dockerfile-dev-scan:
+    name: Dockerfile.dev Scan (Trivy)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Scan Dockerfile.dev with Trivy (config)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: config
+          scan-ref: Dockerfile.dev
+          format: table
+          output: trivy-dockerfile-dev.txt
+          severity: CRITICAL
+          exit-code: '1'
+
+      - name: Scan Dockerfile.dev (SARIF for code scanning)
+        if: always()
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: config
+          scan-ref: Dockerfile.dev
+          format: sarif
+          output: trivy-dockerfile-dev.sarif
+          severity: CRITICAL
+          exit-code: '0'
+
+      - name: Upload Dockerfile.dev scan report as artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-dockerfile-dev-report
+          path: |
+            trivy-dockerfile-dev.txt
+            trivy-dockerfile-dev.sarif
+          retention-days: 30
+
+      - name: Upload SARIF to GitHub code scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-dockerfile-dev.sarif
+          category: trivy-dockerfile-dev
 
   # SEC-008: Scheduled weekly job that refreshes the cargo-audit advisory
   # database and re-runs the audit so that newly published advisories are

@@ -142,4 +142,90 @@ mod tests {
         assert_eq!(breaker.state, CircuitState::Open);
         assert!(!breaker.can_execute());
     }
+
+    #[test]
+    fn initial_state_is_closed() {
+        let breaker = CircuitBreaker::new(default_config());
+        assert_eq!(breaker.state, CircuitState::Closed);
+        assert_eq!(breaker.failure_count, 0);
+        assert_eq!(breaker.half_open_attempts, 0);
+        assert!(breaker.last_failure.is_none());
+    }
+
+    #[test]
+    fn failures_below_threshold_keep_circuit_closed() {
+        let mut breaker = CircuitBreaker::new(default_config());
+        breaker.record_failure();
+        assert_eq!(breaker.state, CircuitState::Closed);
+        assert_eq!(breaker.failure_count, 1);
+        assert!(breaker.can_execute());
+    }
+
+    #[test]
+    fn recovery_timeout_transitions_open_to_half_open() {
+        let mut breaker = CircuitBreaker::new(default_config());
+        breaker.record_failure();
+        breaker.record_failure();
+        assert_eq!(breaker.state, CircuitState::Open);
+        assert!(!breaker.can_execute());
+
+        // Simulate the recovery timeout having elapsed.
+        breaker.last_failure = Some(Utc::now() - Duration::seconds(5));
+
+        assert!(breaker.can_execute());
+        assert_eq!(breaker.state, CircuitState::HalfOpen);
+        assert_eq!(breaker.half_open_attempts, 0);
+    }
+
+    #[test]
+    fn success_in_half_open_transitions_to_closed() {
+        let mut breaker = CircuitBreaker::new(default_config());
+        breaker.record_failure();
+        breaker.record_failure();
+        breaker.last_failure = Some(Utc::now() - Duration::seconds(5));
+        assert!(breaker.can_execute());
+        assert_eq!(breaker.state, CircuitState::HalfOpen);
+
+        breaker.record_success();
+        assert_eq!(breaker.state, CircuitState::Closed);
+        assert_eq!(breaker.failure_count, 0);
+        assert_eq!(breaker.half_open_attempts, 0);
+    }
+
+    #[test]
+    fn failure_in_half_open_transitions_to_open() {
+        let mut breaker = CircuitBreaker::new(default_config());
+        breaker.record_failure();
+        breaker.record_failure();
+        breaker.last_failure = Some(Utc::now() - Duration::seconds(5));
+        assert!(breaker.can_execute());
+        assert_eq!(breaker.state, CircuitState::HalfOpen);
+
+        breaker.record_failure();
+        assert_eq!(breaker.state, CircuitState::Open);
+        assert!(!breaker.can_execute());
+    }
+
+    #[test]
+    fn execute_success_in_half_open_closes_circuit() {
+        let mut breaker = CircuitBreaker::new(default_config());
+        breaker.record_failure();
+        breaker.record_failure();
+        breaker.last_failure = Some(Utc::now() - Duration::seconds(5));
+
+        assert_eq!(breaker.execute(|| Ok(42)), Ok(42));
+        assert_eq!(breaker.state, CircuitState::Closed);
+    }
+
+    #[test]
+    fn execute_failure_in_half_open_reopens_circuit() {
+        let mut breaker = CircuitBreaker::new(default_config());
+        breaker.record_failure();
+        breaker.record_failure();
+        breaker.last_failure = Some(Utc::now() - Duration::seconds(5));
+
+        let result = breaker.execute(|| Err(CircuitBreakerError::OperationFailed));
+        assert!(result.is_err());
+        assert_eq!(breaker.state, CircuitState::Open);
+    }
 }

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import React from "react";
 
 export function Spinner({ label = "Loading…" }: { label?: string }) {

@@ -211,6 +211,56 @@ stellar contract invoke --id $CONTRACT_ID --source-account payer --network local
   --sort_order Descending
 ```
 
+## Teardown / Cleanup
+
+The seeding script creates merchants, payments, and refunds in the local database and contract storage. To reset to a clean state, use the teardown script.
+
+### Running Teardown
+
+```bash
+# Using the dedicated teardown script
+bash scripts/teardown.sh
+
+# Or via the seed script's clean flag
+bash scripts/seed.sh --clean
+
+# With a custom config
+bash scripts/teardown.sh config/testnet.toml
+```
+
+### Via Docker Compose
+
+For a one-command teardown in a containerized environment:
+
+```bash
+docker-compose run seed-clean
+```
+
+### What Gets Removed
+
+The teardown removes all data created by the seeding script:
+
+- **Merchants** — All seeded merchant records (e.g., `Test Merchant 1`, `Test Merchant 2`, `Test Merchant 3`)
+- **Payments** — All seeded payments (`ORDER_SEED_001` through `ORDER_SEED_010`)
+- **Refunds** — All seeded refunds associated with the seeded payments
+- **Contract storage** — Seeded entries stored in the contract's local storage
+
+### Idempotency
+
+The teardown is idempotent: running it on an already-clean state completes successfully without errors. It is safe to run multiple times or as part of a reset loop:
+
+```bash
+bash scripts/teardown.sh && bash scripts/seed.sh
+```
+
+### Recommended Workflow
+
+```bash
+# Reset to a clean state, then re-seed
+bash scripts/teardown.sh
+bash scripts/seed.sh config/local.toml
+```
+
 ## Troubleshooting
 
 ### "Stellar CLI not found"

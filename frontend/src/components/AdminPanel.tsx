@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import React, { useState } from "react";
 import { useAdminAuth } from "../hooks/useAdminAuth";
 import { useAuditLog } from "../hooks/useAuditLog";

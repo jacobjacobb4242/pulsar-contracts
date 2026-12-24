@@ -431,6 +431,16 @@
       ]
     },
     {
+      "name": "merchant_tier_changed",
+      "emitted_by": "set_merchant_tier",
+      "fields": [
+        { "name": "merchant_address", "type": "Address" },
+        { "name": "old_tier",         "type": "MerchantTier" },
+        { "name": "new_tier",         "type": "MerchantTier" },
+        { "name": "changed_by",       "type": "Address" }
+      ]
+    },
+    {
       "name": "payment_processed",
       "emitted_by": "process_payment_with_signature",
       "fields": [

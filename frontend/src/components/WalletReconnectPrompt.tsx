@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
 /**

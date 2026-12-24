@@ -12,6 +12,19 @@ npm run dev             # development
 npm run build && npm start  # production
 ```
 
+## Running in isolation
+
+You can run just the webhook service without starting the rest of the stack. See the [Running Services Individually](../../docs/DEVELOPMENT.md#running-services-individually) section of `docs/DEVELOPMENT.md` for the full guide.
+
+Required environment variables (example values):
+
+```bash
+CONTRACT_ID=CXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+PORT=3001
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/pulsar
+RPC_URL=https://soroban-testnet.stellar.org
+```
+
 ## API
 
 All endpoints accept JSON request bodies up to **64kb**. Requests with a larger body are rejected with HTTP `413 Payload Too Large`.
@@ -29,6 +42,8 @@ Content-Type: application/json
   "url": "https://your-server.example.com/pulsar-events"
 }
 ```
+
+`merchantAddress` must be a valid Stellar G-address: a 56-character Ed25519 public key starting with `G` (validated with `StrKey.isValidEd25519PublicKey`). Invalid addresses are rejected with HTTP `422 Unprocessable Entity` and a descriptive error message.
 
 Response `202` (pending):
 ```json
@@ -198,6 +213,7 @@ Every event delivers a `POST` to the registered URL with this JSON body:
 | `multisig_initiated` | A multisig payment was initiated |
 | `multisig_signed` | A signer signed a multisig payment |
 | `multisig_executed` | A multisig payment was executed |
+| `merchant_tier_changed` | A merchant's KYC tier was changed by an admin |
 | `webhook_test` | A synthetic test event sent via `POST /webhooks/test` |
 
 ### `data` payload schema

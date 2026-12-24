@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import errorRegistry from "../../../sdk/error-registry.json";
 
 type ErrorRegistryEntry = {

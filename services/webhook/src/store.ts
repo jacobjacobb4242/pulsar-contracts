@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { Pool, PoolClient } from 'pg';
 
 export interface WebhookRegistration {

@@ -1,7 +1,15 @@
+// SPDX-License-Identifier: MIT
 import React, { useEffect, useState, useCallback } from 'react';
 import './PayerPaymentHistory.css';
 
 const API = process.env.REACT_APP_INDEXER_URL || 'http://localhost:3001';
+const STELLAR_NETWORK =
+  (process.env.REACT_APP_STELLAR_NETWORK || 'testnet').toLowerCase() === 'mainnet'
+    ? 'public'
+    : 'testnet';
+
+const explorerTxUrl = (txHash) =>
+  `https://stellar.expert/explorer/${STELLAR_NETWORK}/tx/${txHash}`;
 
 const STATUS_OPTIONS = ['Any', 'Completed', 'PartiallyRefunded', 'FullyRefunded'];
 const SORT_FIELDS = ['Date', 'Amount'];
@@ -247,12 +255,13 @@ export default function PayerPaymentHistory({ payerAddress }) {
                 <th scope="col">Status</th>
                 <th scope="col">Date</th>
                 <th scope="col">Refund</th>
+                <th scope="col">Transaction</th>
               </tr>
             </thead>
             <tbody>
               {payments.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="pph__empty">No payments found.</td>
+                  <td colSpan={7} className="pph__empty">No payments found.</td>
                 </tr>
               ) : (
                 payments.map((p) => (
@@ -276,6 +285,22 @@ export default function PayerPaymentHistory({ payerAddress }) {
                         refundInfo={refundStatuses[p.order_id]}
                         onFetch={fetchRefundStatus}
                       />
+                    </td>
+                    <td>
+                      {p.tx_hash ? (
+                        <a
+                          className="pph__tx-link"
+                          href={explorerTxUrl(p.tx_hash)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label="View transaction on Stellar Explorer"
+                          title={p.tx_hash}
+                        >
+                          {p.tx_hash.slice(0, 8)}… ↗
+                        </a>
+                      ) : (
+                        <span className="pph__tx-none">—</span>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -323,6 +348,25 @@ export default function PayerPaymentHistory({ payerAddress }) {
                       refundInfo={refundStatuses[p.order_id]}
                       onFetch={fetchRefundStatus}
                     />
+                  </dd>
+                </div>
+                <div className="pph__card-row">
+                  <dt>Transaction</dt>
+                  <dd>
+                    {p.tx_hash ? (
+                      <a
+                        className="pph__tx-link"
+                        href={explorerTxUrl(p.tx_hash)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label="View transaction on Stellar Explorer"
+                        title={p.tx_hash}
+                      >
+                        {p.tx_hash.slice(0, 12)}… ↗
+                      </a>
+                    ) : (
+                      <span className="pph__tx-none">—</span>
+                    )}
                   </dd>
                 </div>
               </dl>

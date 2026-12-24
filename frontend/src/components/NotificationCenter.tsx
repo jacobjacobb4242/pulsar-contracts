@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import React, { createContext, useCallback, useContext, useRef, useState } from "react";
 import "./NotificationCenter.css";
 

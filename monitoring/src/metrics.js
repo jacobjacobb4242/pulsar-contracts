@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * metrics.js — In-memory metric store for the Pulsar contract monitor.
  *

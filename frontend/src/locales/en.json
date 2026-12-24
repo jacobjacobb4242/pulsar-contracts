@@ -54,5 +54,8 @@
     "NETWORK_ERROR": "A network error occurred. Please try again.",
     "TIMEOUT": "The operation timed out. Please try again.",
     "UNKNOWN_ERROR": "An unknown error occurred."
+  },
+  "offline": {
+    "banner": "You're offline — some features are unavailable"
   }
 }

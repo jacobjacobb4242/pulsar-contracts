@@ -46,6 +46,14 @@ use types::{
 /// Soroban CPU/memory limits.
 pub const MAX_SUBSCRIPTIONS_PER_MERCHANT: u32 = 10_000;
 
+/// Minimum allowed value for the default multisig expiry, in seconds (SC-060).
+///
+/// `set_default_multisig_expiry` rejects any value below this threshold with
+/// [`PaymentError::InvalidInput`]. A value of `0` (or anything below 60
+/// seconds) would cause every multisig payment to expire immediately after
+/// initiation, rendering the feature unusable.
+pub const MIN_MULTISIG_EXPIRY: u64 = 60;
+
 #[contract]
 pub struct PaymentContract;
 
@@ -307,6 +315,48 @@ impl PaymentContract {
         storage::get_contract_version(&env)
     }
 
+    /// Set the default expiry (in seconds) applied to newly initiated multisig
+    /// payments. Admin only.
+    ///
+    /// The expiry must be at least [`MIN_MULTISIG_EXPIRY`] (60 seconds). A value
+    /// of `0` — or anything below the minimum — would cause every multisig
+    /// payment to expire immediately after initiation, making the feature
+    /// unusable (SC-060).
+    ///
+    /// # Parameters
+    /// - `admin` — Admin address; must be authenticated and satisfy the admin check.
+    /// - `expiry` — Default multisig expiry in seconds; must be
+    ///   `>= MIN_MULTISIG_EXPIRY`.
+    ///
+    /// # Errors
+    /// - [`PaymentError::Unauthorized`] if `admin` is not an admin.
+    /// - [`PaymentError::InvalidInput`] if `expiry < MIN_MULTISIG_EXPIRY`
+    ///   (including `expiry == 0`).
+    pub fn set_default_multisig_expiry(
+        env: Env,
+        admin: Address,
+        expiry: u64,
+    ) -> Result<(), PaymentError> {
+        storage::bump_instance_ttl(&env);
+        if storage::is_paused(&env) { return Err(PaymentError::ContractPaused); }
+        helper::require_admin(&env, &admin)?;
+        if expiry < MIN_MULTISIG_EXPIRY {
+            return Err(PaymentError::InvalidInput);
+        }
+        storage::set_default_multisig_expiry(&env, expiry);
+        env.events().publish(
+            (String::from_str(&env, "default_multisig_expiry_set"),),
+            expiry,
+        );
+        Ok(())
+    }
+
+    /// Return the currently configured default multisig expiry, in seconds.
+    pub fn get_default_multisig_expiry(env: Env) -> u64 {
+        storage::bump_instance_ttl(&env);
+        storage::get_default_multisig_expiry(&env)
+    }
+
     /// Set the refund window and grace buffer used by `initiate_refund`. Admin only.
     ///
     /// Replaces the previously hardcoded `REFUND_WINDOW` / `REFUND_GRACE_BUFFER`
@@ -444,6 +494,17 @@ impl PaymentContract {
 
     /// Register a new merchant on the contract.
     ///
+    /// # Re-registration of deactivated merchants (SC-058)
+    /// An address that is already registered **and active** is rejected with
+    /// [`PaymentError::MerchantAlreadyRegistered`]. A previously deactivated
+    /// merchant may re-register: the existing profile is reset to a fresh
+    /// active profile (new name/description/contact/category/signing key,
+    /// `registered_at` set to the current ledger timestamp, tier reset to
+    /// `Unverified`). All anti-spam checks (pause check, whitelist mode,
+    /// field validation) still apply to re-registration. Historical payment
+    /// records and stats are preserved. See
+    /// `docs/MERCHANT_REGISTRATION_ANTI_SPAM.md`.
+    ///
     /// # Parameters
     /// - `merchant_address` — The address that will own this merchant profile.
     /// - `name` — Display name (max 64 bytes).
@@ -454,7 +515,7 @@ impl PaymentContract {
     ///   payment signatures. Pass `None` to skip signature verification.
     ///
     /// # Errors
-    /// - [`PaymentError::MerchantAlreadyRegistered`] if the address is already registered.
+    /// - [`PaymentError::MerchantAlreadyRegistered`] if the address is already registered and active.
     /// - [`PaymentError::Unauthorized`] if whitelist mode is on and the address is not approved.
     /// - [`PaymentError::InvalidInput`] if any string field exceeds its length limit.
     pub fn register_merchant(
@@ -469,8 +530,10 @@ impl PaymentContract {
         storage::bump_instance_ttl(&env);
         if storage::is_paused(&env) { return Err(PaymentError::ContractPaused); }
         merchant_address.require_auth();
-        if storage::get_merchant(&env, &merchant_address).is_some() {
-            return Err(PaymentError::MerchantAlreadyRegistered);
+        if let Some(existing) = storage::get_merchant(&env, &merchant_address) {
+            if existing.active {
+                return Err(PaymentError::MerchantAlreadyRegistered);
+            }
         }
         if storage::is_whitelist_enabled(&env)
             && !storage::is_whitelisted(&env, &merchant_address)
@@ -515,7 +578,10 @@ impl PaymentContract {
     /// - [`PaymentError::MerchantNotFound`] if the merchant does not exist.
     ///
     /// # Events
-    /// Emits `merchant_tier_set` with payload `(merchant_address, tier)`.
+    /// Emits `merchant_tier_changed` (SC-056) with topic
+    /// `("merchant_tier_changed",)` and payload
+    /// `(merchant_address, old_tier, new_tier, changed_by)`, where `changed_by`
+    /// is the first (submitting) admin of the authorising quorum.
     pub fn set_merchant_tier(
         env: Env,
         admins: Vec<Address>,
@@ -524,14 +590,16 @@ impl PaymentContract {
     ) -> Result<(), PaymentError> {
         storage::bump_instance_ttl(&env);
         if storage::is_paused(&env) { return Err(PaymentError::ContractPaused); }
+        let changed_by = admins.get(0).ok_or(PaymentError::Unauthorized)?;
         helper::require_multi_admin(&env, admins)?;
         let mut merchant = storage::get_merchant(&env, &merchant_address)
             .ok_or(PaymentError::MerchantNotFound)?;
+        let old_tier = merchant.tier.clone();
         merchant.tier = tier.clone();
         storage::save_merchant(&env, &merchant);
         env.events().publish(
-            (String::from_str(&env, "merchant_tier_set"),),
-            (merchant_address, tier),
+            (String::from_str(&env, "merchant_tier_changed"),),
+            (merchant_address, old_tier, tier, changed_by),
         );
         Ok(())
     }
@@ -559,6 +627,16 @@ impl PaymentContract {
     /// When disabled (default), any address may register freely. Enable this
     /// mode on mainnet deployments where open registration is not desired.
     ///
+    /// # Whitelist enforcement model (SC-065)
+    /// The whitelist is a **registration-time gate only**. Removing an address
+    /// from the whitelist (via [`Self::revoke_merchant_registration`]) does
+    /// **not** deactivate an already-registered merchant: the merchant keeps
+    /// `active == true` and can continue to receive payments. To retroactively
+    /// block a registered merchant, either call [`Self::deactivate_merchant`]
+    /// or enable the `enforce_whitelist_on_payment` mode (see
+    /// [`Self::set_enforce_whitelist_on_payment`]), which additionally requires
+    /// the merchant to still be whitelisted at payment time.
+    ///
     /// # Parameters
     /// - `admins` — Admin addresses satisfying the multi-sig threshold.
     /// - `enabled` — `true` to require pre-approval; `false` for open registration.
@@ -574,6 +652,49 @@ impl PaymentContract {
         if storage::is_paused(&env) { return Err(PaymentError::ContractPaused); }
         helper::require_multi_admin(&env, admins)?;
         storage::set_whitelist_enabled(&env, enabled);
+        Ok(())
+    }
+
+    /// Enable or disable the `enforce_whitelist_on_payment` mode (SC-065).
+    ///
+    /// When enabled, payment entry points (`process_payment_with_signature`,
+    /// `process_batch_payments`, and the multi-sig / subscription payment
+    /// paths) require the merchant to still be on the whitelist at payment
+    /// time, not merely at registration time. This closes the gap where a
+    /// merchant could register while whitelisted and then have their
+    /// whitelist entry removed without losing the ability to accept payments.
+    ///
+    /// When disabled (default), the whitelist is only checked during
+    /// `register_merchant`; removing an address from the whitelist does not
+    /// affect existing registered merchants (use `deactivate_merchant` for
+    /// that).
+    ///
+    /// This is a thin wrapper around the `enforce_whitelist_on_payment`
+    /// feature flag (see [`Self::set_feature_flag`]).
+    ///
+    /// # Parameters
+    /// - `admins` — Admin addresses satisfying the multi-sig threshold.
+    /// - `enabled` — `true` to require whitelist membership at payment time.
+    ///
+    /// # Errors
+    /// - [`PaymentError::Unauthorized`] if the admin multi-sig check fails.
+    pub fn set_enforce_whitelist_on_payment(
+        env: Env,
+        admins: Vec<Address>,
+        enabled: bool,
+    ) -> Result<(), PaymentError> {
+        storage::bump_instance_ttl(&env);
+        if storage::is_paused(&env) { return Err(PaymentError::ContractPaused); }
+        helper::require_multi_admin(&env, admins)?;
+        storage::set_feature_flag(
+            &env,
+            &String::from_str(&env, "enforce_whitelist_on_payment"),
+            enabled,
+        );
+        env.events().publish(
+            (String::from_str(&env, "enforce_whitelist_on_payment_set"),),
+            enabled,
+        );
         Ok(())
     }
 
@@ -598,6 +719,37 @@ impl PaymentContract {
         if storage::is_paused(&env) { return Err(PaymentError::ContractPaused); }
         helper::require_multi_admin(&env, admins)?;
         storage::set_whitelisted(&env, &merchant_address, true);
+        Ok(())
+    }
+
+    /// Remove a merchant address from the registration whitelist (SC-065).
+    ///
+    /// **This does not deactivate an already-registered merchant.** The
+    /// merchant remains `active` and can continue to receive payments unless
+    /// either [`Self::deactivate_merchant`] is called or the
+    /// `enforce_whitelist_on_payment` mode is enabled (in which case payments
+    /// to this merchant will be rejected with [`PaymentError::Unauthorized`]
+    /// until they are re-approved).
+    ///
+    /// # Parameters
+    /// - `admins` — Admin addresses satisfying the multi-sig threshold.
+    /// - `merchant_address` — Address to remove from the whitelist.
+    ///
+    /// # Errors
+    /// - [`PaymentError::Unauthorized`] if the admin multi-sig check fails.
+    pub fn revoke_merchant_registration(
+        env: Env,
+        admins: Vec<Address>,
+        merchant_address: Address,
+    ) -> Result<(), PaymentError> {
+        storage::bump_instance_ttl(&env);
+        if storage::is_paused(&env) { return Err(PaymentError::ContractPaused); }
+        helper::require_multi_admin(&env, admins)?;
+        storage::set_whitelisted(&env, &merchant_address, false);
+        env.events().publish(
+            (String::from_str(&env, "merchant_whitelist_revoked"),),
+            merchant_address,
+        );
         Ok(())
     }
 
@@ -647,6 +799,8 @@ impl PaymentContract {
     ///   `process_subscription_payment`.
     /// - `token_allowlist_enforced` — gates token allowlist enforcement in
     ///   payment, batch, multi-sig, and subscription paths.
+    /// - `enforce_whitelist_on_payment` — when enabled, requires the merchant
+    ///   to still be whitelisted at payment time (SC-065).
     ///
     /// # Parameters
     /// - `admins` — Admin addresses satisfying the multi-sig threshold.
@@ -735,6 +889,55 @@ impl PaymentContract {
         storage::is_token_allowed(&env, &token)
     }
 
+    // ── Per-payer spend limits (MISC-047) ─────────────────────────────────────
+
+    /// Set (or clear) an optional daily spend limit for a payer and token.
+    ///
+    /// When a limit is configured, `process_payment_with_signature` rejects any
+    /// payment that would push the payer's cumulative spend for the current
+    /// ledger day (UTC, reset at midnight based on `env.ledger().timestamp()`)
+    /// above `daily_limit`. Passing `daily_limit == 0` clears the limit.
+    ///
+    /// # Parameters
+    /// - `admins` — Admin addresses satisfying the multi-sig threshold.
+    /// - `payer` — The payer address the limit applies to.
+    /// - `token` — The token contract address the limit applies to.
+    /// - `daily_limit` — Maximum cumulative spend per ledger day, in token base
+    ///   units. `0` removes the limit.
+    ///
+    /// # Errors
+    /// - [`PaymentError::Unauthorized`] if the admin multi-sig check fails.
+    pub fn set_payer_spend_limit(
+        env: Env,
+        admins: Vec<Address>,
+        payer: Address,
+        token: Address,
+        daily_limit: i128,
+    ) -> Result<(), PaymentError> {
+        storage::bump_instance_ttl(&env);
+        if storage::is_paused(&env) { return Err(PaymentError::ContractPaused); }
+        helper::require_multi_admin(&env, admins)?;
+        if daily_limit < 0 {
+            return Err(PaymentError::InvalidInput);
+        }
+        storage::set_payer_spend_limit(&env, &payer, &token, daily_limit);
+        env.events().publish(
+            (String::from_str(&env, "payer_spend_limit_set"),),
+            (payer, token, daily_limit),
+        );
+        Ok(())
+    }
+
+    /// Return the payer's cumulative spend for the current ledger day.
+    ///
+    /// The counter resets automatically at midnight (UTC) based on the ledger
+    /// timestamp, so a stale counter from a previous day reads as `0`.
+    pub fn get_payer_spend(env: Env, payer: Address, token: Address) -> i128 {
+        storage::bump_instance_ttl(&env);
+        let today = env.ledger().timestamp() / 86_400;
+        storage::get_payer_spend(&env, &payer, &token, today)
+    }
+
     /// Deactivate a merchant, preventing new payments from being processed.
     ///
     /// Can be called by the merchant themselves or by the admin multi-sig.
@@ -803,4 +1006,315 @@ impl PaymentContract {
         env: Env,
         merchant_address: Address,
     ) -> Result<(), PaymentError> {
-        storage::bump_instance_
+        storage::bump_instance_ttl(&env);
+        if storage::is_paused(&env) { return Err(PaymentError::ContractPaused); }
+        merchant_address.require_auth();
+        Self::deactivate_merchant_internal(&env, &merchant_address, &merchant_address)
+    }
+
+    /// Reactivate a previously deactivated merchant.
+    ///
+    /// Allows an admin or the merchant themselves to restore an inactive merchant
+    /// to active status, preserving all existing payment history.
+    ///
+    /// # Parameters
+    /// - `merchant_address` — The merchant to reactivate.
+    /// - `admin_authorizers` — If `Some`, the call is treated as an admin
+    ///   action and the provided addresses must satisfy the multi-sig threshold.
+    ///   If `None`, `merchant_address` must authorise the call directly.
+    ///
+    /// # Errors
+    /// - [`PaymentError::MerchantNotFound`] if the merchant does not exist.
+    /// - [`PaymentError::MerchantAlreadyActive`] if the merchant is already active.
+    /// - [`PaymentError::Unauthorized`] if neither the merchant nor a valid
+    ///   admin multi-sig authorises the call.
+    pub fn reactivate_merchant(
+        env: Env,
+        merchant_address: Address,
+        admin_authorizers: Option<Vec<Address>>,
+    ) -> Result<(), PaymentError> {
+        storage::bump_instance_ttl(&env);
+        if storage::is_paused(&env) { return Err(PaymentError::ContractPaused); }
+        if let Some(admins) = admin_authorizers {
+            helper::require_multi_admin(&env, admins)?;
+        } else {
+            merchant_address.require_auth();
+        }
+        let mut merchant =
+            storage::get_merchant(&env, &merchant_address).ok_or(PaymentError::MerchantNotFound)?;
+        if merchant.active {
+            return Err(PaymentError::MerchantAlreadyActive);
+        }
+        merchant.active = true;
+        storage::save_merchant(&env, &merchant);
+        // ── Stats policy on reactivation (SC-044) ────────────────────────────
+        // Decision: PRESERVE historical `MerchantStats` across deactivation
+        // periods and record an activation-period marker instead of resetting.
+        // Resetting would destroy auditable history and break refunds/reports
+        // that reference payments made before deactivation. Instead we stamp
+        // `stats_period_start` with the reactivation timestamp so integrators
+        // can compute per-activation-period stats by filtering on `paid_at`.
+        // See docs/adr/ for the full ADR entry.
+        let mut stats = storage::get_merchant_stats(&env, &merchant_address);
+        stats.stats_period_start = env.ledger().timestamp();
+        storage::save_merchant_stats(&env, &stats);
+        env.events().publish(
+            (String::from_str(&env, "merchant_reactivated"),),
+            merchant_address,
+        );
+        Ok(())
+    }
+
+    /// Retrieve a merchant's profile by address.
+    ///
+    /// # Parameters
+    /// - `merchant_address` — The address of the merchant to look up.
+    ///
+    /// # Returns
+    /// The [`Merchant`] struct if found.
+    ///
+    /// # Errors
+    /// - [`PaymentError::MerchantNotFound`] if no merchant is registered at
+    ///   `merchant_address`.
+    pub fn get_merchant(env: Env, merchant_address: Address) -> Result<Merchant, PaymentError> {
+        storage::bump_instance_ttl(&env);
+        storage::get_merchant(&env, &merchant_address).ok_or(PaymentError::MerchantNotFound)
+    }
+
+    /// Update mutable profile fields of an existing merchant.
+    /// Only the merchant themselves may call this.
+    /// Immutable fields (address, registered_at, signing_public_key, active) are preserved.
+    pub fn update_merchant(
+        env: Env,
+        merchant_address: Address,
+        name: String,
+        description: String,
+        contact_info: String,
+    ) -> Result<(), PaymentError> {
+        storage::bump_instance_ttl(&env);
+        if storage::is_paused(&env) { return Err(PaymentError::ContractPaused); }
+        merchant_address.require_auth();
+        helper::validate_merchant_fields(&name, &description, &contact_info)?;
+        let mut merchant =
+            storage::get_merchant(&env, &merchant_address).ok_or(PaymentError::MerchantNotFound)?;
+        merchant.name = name.clone();
+        merchant.description = description.clone();
+        merchant.contact_info = contact_info.clone();
+        storage::save_merchant(&env, &merchant);
+        env.events().publish(
+            (String::from_str(&env, "merchant_updated"),),
+            (merchant_address, name, description, contact_info),
+        );
+        Ok(())
+    }
+
+    /// Bind or update the ed25519 signing key for a registered merchant.
+    ///
+    /// Separates key management from profile registration so that merchants can
+    /// rotate their signing key without re-registering. Only the merchant
+    /// themselves may call this function.
+    ///
+    /// `process_payment_with_signature` always verifies signatures against the
+    /// on-chain stored key, so updating this binding takes immediate effect.
+    ///
+    /// # Parameters
+    /// - `merchant_address` — The merchant updating their key; must be authenticated.
+    /// - `signing_public_key` — The new ed25519 public key to store. Pass `None`
+    ///   to clear the key and disable signature verification for this merchant.
+    ///
+    /// # Errors
+    /// - [`PaymentError::MerchantNotFound`] if no merchant is registered.
+    /// - [`PaymentError::MerchantInactive`] if the merchant is deactivated.
+    pub fn set_merchant_signing_key(
+        env: Env,
+        merchant_address: Address,
+        signing_public_key: Option<BytesN<32>>,
+    ) -> Result<(), PaymentError> {
+        storage::bump_instance_ttl(&env);
+        if storage::is_paused(&env) { return Err(PaymentError::ContractPaused); }
+        merchant_address.require_auth();
+        let mut merchant =
+            storage::get_merchant(&env, &merchant_address).ok_or(PaymentError::MerchantNotFound)?;
+        if !merchant.active {
+            return Err(PaymentError::MerchantInactive);
+        }
+        merchant.signing_public_key = signing_public_key;
+        storage::save_merchant(&env, &merchant);
+        env.events().publish(
+            (String::from_str(&env, "merchant_signing_key_updated"),),
+            merchant_address,
+        );
+        Ok(())
+    }
+
+    // ── Payment processing ────────────────────────────────────────────────────
+
+    /// Process a payment by verifying an ed25519 merchant signature and transferring tokens.
+    ///
+    /// The payer authorises the call. The order payload is verified against the
+    /// merchant's registered `signing_public_key` (if one is set). Funds are
+    /// transferred atomically after the payment record is written to storage to
+    /// reduce re-entrancy risk.
+    ///
+    /// # Parameters
+    /// - `payer` — The address paying for the order; must be authenticated and
+    ///   must match `order.payer`.
+    /// - `order` — The [`PaymentOrder`] describing the transaction details.
+    /// - `signature` — 64-byte ed25519 signature of the XDR-serialised order,
+    ///   produced by the merchant's signing key.
+    /// - `merchant_public_key` — 32-byte ed25519 public key used to verify
+    ///   `signature`. Must match the merchant's registered key when one is set.
+    ///
+    /// # Returns
+    /// `Ok(())` on success. Emits `payment_processed`.
+    ///
+    /// # Errors
+    /// - [`PaymentError::InvalidInput`] if `order.payer` does not match `payer`.
+    /// - [`PaymentError::InvalidAmount`] if `order.amount` ≤ 0.
+    /// - [`PaymentError::PaymentAlreadyExists`] if `order.order_id` has already been processed.
+    /// - [`PaymentError::PaymentExpired`] if the order's `expires_at` is in the past.
+    /// - [`PaymentError::MerchantNotFound`] if the merchant is not registered.
+    /// - [`PaymentError::MerchantInactive`] if the merchant has been deactivated.
+    /// - [`PaymentError::InvalidSignature`] if signature verification fails.
+    pub fn process_payment_with_signature(
+        env: Env,
+        payer: Address,
+        order: PaymentOrder,
+        signature: BytesN<64>,
+        merchant_public_key: BytesN<32>,
+    ) -> Result<(), PaymentError> {
+        storage::bump_instance_ttl(&env);
+        if storage::is_paused(&env) { return Err(PaymentError::ContractPaused); }
+        payer.require_auth();
+        if order.payer != payer {
+            return Err(PaymentError::InvalidInput);
+        }
+        // SC-053: a merchant must not be able to pay themselves
+        if order.payer == order.merchant_address {
+            return Err(PaymentError::InvalidInput);
+        }
+        helper::validate_amount(order.amount)?;
+        helper::validate_order_id(&order.order_id)?;
+        helper::validate_description(&order.description)?;
+        helper::validate_metadata(&order.metadata)?;
+        helper::validate_metadata_size(&order.metadata)?;
+        if storage::get_payment(&env, &order.order_id).is_some() {
+            return Err(PaymentError::PaymentAlreadyExists);
+        }
+        let now = env.ledger().timestamp();
+        if order.expires_at > 0 && now > order.expires_at {
+            return Err(PaymentError::PaymentExpired);
+        }
+        // SEC-009 / MISC-034: enforce token allowlist when the feature flag is on
+        if storage::is_token_allowlist_enforced(&env)
+            && !storage::is_token_allowed(&env, &order.token)
+        {
+            return Err(PaymentError::TokenNotAllowed);
+        }
+        let merchant = storage::get_merchant(&env, &order.merchant_address)
+            .ok_or(PaymentError::MerchantNotFound)?;
+        if !merchant.active {
+            return Err(PaymentError::MerchantInactive);
+        }
+        // SC-065: optional payment-time whitelist enforcement
+        if storage::get_feature_flag(&env, &String::from_str(&env, "enforce_whitelist_on_payment"))
+            && !storage::is_whitelisted(&env, &order.merchant_address)
+        {
+            return Err(PaymentError::Unauthorized);
+        }
+        // MISC-047: enforce optional per-payer daily spend limit before recording.
+        let today = now / 86_400;
+        let limit = storage::get_payer_spend_limit(&env, &payer, &order.token);
+        if limit > 0 {
+            let spent = storage::get_payer_spend(&env, &payer, &order.token, today);
+            let new_total = spent
+                .checked_add(order.amount)
+                .ok_or(PaymentError::ArithmeticError)?;
+            if new_total > limit {
+                return Err(PaymentError::SpendLimitExceeded);
+            }
+        }
+        let stored_key = merchant
+            .signing_public_key
+            .unwrap_or_else(|| BytesN::from_array(&env, &[0u8; 32]));
+        let zero_key = BytesN::from_array(&env, &[0u8; 32]);
+        if stored_key != zero_key {
+            let payload = order.clone().to_xdr(&env);
+            helper::verify_signature(&env, &stored_key, &payload, &signature)?;
+        }
+        let record = PaymentRecord {
+            order_id: order.order_id.clone(),
+            merchant_address: order.merchant_address.clone(),
+            payer: payer.clone(),
+            token: order.token.clone(),
+            amount: order.amount,
+            refunded_amount: 0,
+            pending_refund_amount: 0,
+            status: PaymentStatus::Completed,
+            paid_at: now,
+            description: order.description.clone(),
+            metadata: order.metadata.clone(),
+        };
+        storage::save_payment(&env, &record);
+        storage::push_merchant_payment_id(&env, &order.merchant_address, &order.order_id);
+        storage::push_payer_payment_id(&env, &payer, &order.order_id);
+        storage::push_global_payment_id(&env, &order.order_id);
+        storage::increment_payment_stats(&env, order.amount)?;
+        // SC-059: `increment_payment_stats` performs the `GlobalStats.total_volume`
+        // update using `checked_add` and propagates `PaymentError::ArithmeticError`
+        // on overflow, so the `?` above aborts the whole payment atomically.
+        storage::add_payer_spend(&env, &payer, &order.token, today, order.amount)?;
+
+        // ── Re-entrancy model (SC-011) ───────────────────────────────────────
+        // All state mutations (payment record, index updates, stats) are
+        // committed to persistent storage BEFORE the external token transfer
+        // call below. This follows the Checks-Effects-Interactions (CEI)
+        // pattern and is the primary defence against re-entrancy.
+        //
+        // Why Soroban further limits re-entrancy risk:
+        // Soroban's execution model enforces contract-level authorisation at
+        // the VM boundary. A re-entrant call from a malicious token contract
+        // back into THIS contract would require a fresh authorisation context
+        // that is not present in the current transaction. In practice:
+        //   1. `payer.require_auth()` has already been consumed for this
+        //      invocation; the same auth cannot be reused.
+        //   2. Soroban does not support call-stack re-entry into the same
+        //      contract instance within a single transaction in the same
+        //      authorisation scope.
+        //
+        // Taken together, the CEI ordering plus the Soroban execution model
+        // means that even if the token contract attempts a re-entrant call,
+        // the state it observes will already reflect the completed payment,
+        // causing any duplicate `process_payment_with_signature` call to fail
+        // with `PaymentAlreadyExists`.
+        let token_client = token::Client::new(&env, &order.token);
+        // Pre-check balance to return a typed error instead of a host trap.
+        if token_client.balance(&payer) < order.amount {
+            return Err(PaymentError::InsufficientBalance);
+        }
+        token_client.transfer(&payer, &order.merchant_address, &order.amount);
+        env.events().publish(
+            (String::from_str(&env, "payment_processed"),),
+            (order.order_id, payer, order.merchant_address, order.amount),
+        );
+        Ok(())
+    }
+
+    /// Process multiple payments from the same payer in a single contract
+    /// invocation (MISC-011), avoiding the fee/latency overhead of one
+    /// transaction per payment (e.g. a marketplace collecting several
+    /// merchant payouts at once).
+    ///
+    /// Unlike [`Self::process_payment_with_signature`], batch orders are not
+    /// individually signature-verified by a merchant key; the payer alone
+    /// authorises the whole batch via `require_auth`. Signature-verified
+    /// payments should still use `process_payment_with_signature` one at a
+    /// time.
+    ///
+    /// # Atomicity
+    /// All orders in `orders` succeed or the entire call fails and every
+    /// state change (payment records, indexes, stats, and token transfers)
+    /// is rolled back. This holds because `process_batch_payments` is a
+    /// single contract entry point: returning `Err` for any order aborts
+    /// the whole host invocation, and the Soroban host reverts all ledger
+    /// writes performed during a failed invocation

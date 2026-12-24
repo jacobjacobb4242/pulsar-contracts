@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * Tests for request cancellation in the Pulsar API client.
  * Run with: node --test api/src/client.test.js
@@ -32,6 +33,7 @@ function makeAbortableFetch(resolveWith, { rejectWith } = {}) {
 }
 
 const client = createApiClient({ baseUrl: "" });
+const v2Client = createApiClient({ baseUrl: "", version: "v2" });
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
@@ -178,6 +180,37 @@ describe("createApiClient", () => {
     await client.listPayments({ merchant: "G1", cursor: null, date_start: undefined });
     assert.ok(!capturedUrl.includes("cursor"));
     assert.ok(!capturedUrl.includes("date_start"));
+  });
+
+  it("requests are made against /api/v1/ paths by default", async () => {
+    let capturedUrl;
+    globalThis.fetch = async (url) => { capturedUrl = url; return { ok: true, json: async () => ({}) }; };
+    await client.getMerchant("G123", {});
+    assert.ok(capturedUrl.startsWith("/api/v1/"), `expected /api/v1/ prefix, got ${capturedUrl}`);
+    assert.ok(capturedUrl.includes("/merchants/G123"));
+  });
+
+  it("listPayments uses the /api/v1/ prefix", async () => {
+    let capturedUrl;
+    globalThis.fetch = async (url) => { capturedUrl = url; return { ok: true, json: async () => [] }; };
+    await client.listPayments({ merchant: "G1" });
+    assert.ok(capturedUrl.startsWith("/api/v1/"), `expected /api/v1/ prefix, got ${capturedUrl}`);
+  });
+
+  it("version option switches requests to /api/v2/ paths", async () => {
+    let capturedUrl;
+    globalThis.fetch = async (url) => { capturedUrl = url; return { ok: true, json: async () => ({}) }; };
+    await v2Client.getMerchant("G123", {});
+    assert.ok(capturedUrl.startsWith("/api/v2/"), `expected /api/v2/ prefix, got ${capturedUrl}`);
+    assert.ok(capturedUrl.includes("/merchants/G123"));
+  });
+
+  it("version option applies to listPayments as well", async () => {
+    let capturedUrl;
+    globalThis.fetch = async (url) => { capturedUrl = url; return { ok: true, json: async () => [] }; };
+    await v2Client.listPayments({ merchant: "G1", limit: 5 });
+    assert.ok(capturedUrl.startsWith("/api/v2/"), `expected /api/v2/ prefix, got ${capturedUrl}`);
+    assert.ok(capturedUrl.includes("merchant=G1"));
   });
 });
 

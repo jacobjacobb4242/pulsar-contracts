@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 export type SearchResultType = "Merchant" | "Payment" | "Customer";
 
 export interface SearchResult {

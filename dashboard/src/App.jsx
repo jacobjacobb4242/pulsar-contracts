@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import React, { useEffect, useState } from 'react';
 import { useWallet } from './hooks/useWallet';
 import PaymentHistory from './components/PaymentHistory';

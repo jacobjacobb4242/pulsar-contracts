@@ -10,6 +10,8 @@ This guide provides instructions for setting up a development environment and wo
 - [Testing](#testing)
 - [Local Network](#local-network)
 - [Docker Compose Health Checks](#docker-compose-health-checks)
+- [Docker Compose Network Topology](#docker-compose-network-topology)
+- [Running Services Individually](#running-services-individually)
 - [Environment Seeding](#environment-seeding)
 - [Debugging](#debugging)
 - [Common Tasks](#common-tasks)
@@ -49,10 +51,32 @@ bash scripts/seed.sh config/local.toml
 
 ### Prerequisites
 
-- **Rust** (stable) — https://www.rust-lang.org/tools/install
-- **Stellar CLI** — https://developers.stellar.org/docs/tools/stellar-cli
-- **Docker Desktop** — https://www.docker.com/products/docker-desktop
+The following CLI tools are required to build, test, and deploy the contract:
+
+| Tool | Minimum Version | Purpose | Install |
+| --- | --- | --- | --- |
+| `rustup` | 1.27.0 | Rust toolchain manager | https://www.rust-lang.org/tools/install |
+| `cargo` / `rustc` | 1.79.0 (MSRV) | Build and test the contract | https://www.rust-lang.org/tools/install |
+| `node` | 18.0.0 | Run helper scripts (e.g. load tests) | https://nodejs.org/ |
+| `npm` | 9.0.0 | Install Node.js dependencies | https://nodejs.org/ |
+| `stellar` (Stellar CLI) | 21.0.0 | Deploy and invoke contracts | https://developers.stellar.org/docs/tools/stellar-cli |
+
+Optional:
+
+- **Docker Desktop** — https://www.docker.com/products/docker-desktop (required only for the local Stellar network container)
 - **Git** — https://git-scm.com/
+
+> **Note:** `scripts/setup.sh` runs a `check_requirements` function before making any changes. If any required tool is missing or below its minimum version, the script prints the missing/outdated tools and exits non-zero without modifying the environment.
+
+Verify your installations with:
+
+```bash
+rustc --version
+cargo --version
+node --version
+npm --version
+stellar --version
+```
 
 ### Installation
 
@@ -297,6 +321,296 @@ docker compose logs -f postgres indexer webhook
 ```
 
 A healthy stack shows `(healthy)` next to each service in `docker compose ps`. Services still starting show `(health: starting)`, and failing checks show `(unhealthy)`.
+
+## Running Services Individually
+
+When you are only working on one part of the system, you do not need to bring up the
+entire Docker Compose stack. Each service can be started on its own against a local
+PostgreSQL instance (or the local Stellar network for the indexer).
+
+> **Tip:** Start PostgreSQL first if the service needs a database:
+>
+> ```bash
+> docker compose up -d postgres
+> ```
+
+### Indexer
+
+The indexer watches the Stellar network for contract events and writes them to
+PostgreSQL.
+
+```bash
+# From the repository root
+cd services/indexer
+cp .env.example .env   # then edit values as needed
+cargo run
+```
+
+| Variable          | Required | Example                                  | Description                                   |
+| ----------------- | -------- | ---------------------------------------- | --------------------------------------------- |
+| `DATABASE_URL`    | Yes      | `postgres://pulsar:pulsar@localhost:5432/pulsar` | PostgreSQL connection string          |
+| `RPC_URL`         | Yes      | `http://localhost:8000/soroban/rpc`      | Soroban RPC endpoint (local or testnet)       |
+| `CONTRACT_ID`     | Yes      | `CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4` | Contract to index |
+| `START_LEDGER`    | No       | `0`                                      | Ledger to start indexing from                 |
+| `POLL_INTERVAL_MS`| No       | `5000`                                   | Polling interval in milliseconds              |
+| `PORT`            | No       | `3001`                                   | Health endpoint port                          |
+
+Example `.env`:
+
+```dotenv
+DATABASE_URL=postgres://pulsar:pulsar@localhost:5432/pulsar
+RPC_URL=http://localhost:8000/soroban/rpc
+CONTRACT_ID=CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4
+START_LEDGER=0
+POLL_INTERVAL_MS=5000
+PORT=3001
+```
+
+Verify it is running:
+
+```bash
+curl -f http://localhost:3001/health
+```
+
+### Analytics Service
+
+The analytics service aggregates indexed payment data and serves reporting queries.
+
+```bash
+cd services/analytics
+cp .env.example .env
+cargo run
+```
+
+| Variable       | Required | Example                                          | Description                          |
+| -------------- | -------- | ------------------------------------------------ | ------------------------------------ |
+| `DATABASE_URL` | Yes      | `postgres://pulsar:pulsar@localhost:5432/pulsar` | PostgreSQL connection string         |
+| `PORT`         | No       | `3003`                                           | HTTP port for the analytics service  |
+| `LOG_LEVEL`    | No       | `info`                                           | Log verbosity (`debug`, `info`, `warn`) |
+
+Example `.env`:
+
+```dotenv
+DATABASE_URL=postgres://pulsar:pulsar@localhost:5432/pulsar
+PORT=3003
+LOG_LEVEL=info
+```
+
+### Webhook Service
+
+The webhook service delivers payment events to registered merchant webhook URLs.
+
+```bash
+cd services/webhook
+cp .env.example .env
+cargo run
+```
+
+| Variable          | Required | Example                                          | Description                              |
+| ----------------- | -------- | ------------------------------------------------ | ---------------------------------------- |
+| `DATABASE_URL`    | Yes      | `postgres://pulsar:pulsar@localhost:5432/pulsar` | PostgreSQL connection string             |
+| `RPC_URL`         | Yes      | `http://localhost:8000/soroban/rpc`              | Soroban RPC endpoint                     |
+| `CONTRACT_ID`     | Yes      | `CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4` | Contract to listen to           |
+| `PORT`            | No       | `3002`                                           | Health endpoint port                     |
+| `RETRY_ATTEMPTS`  | No       | `3`                                              | Delivery retry attempts per webhook      |
+
+Example `.env`:
+
+```dotenv
+DATABASE_URL=postgres://pulsar:pulsar@localhost:5432/pulsar
+RPC_URL=http://localhost:8000/soroban/rpc
+CONTRACT_ID=CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABSC4
+PORT=3002
+RETRY_ATTEMPTS=3
+```
+
+Verify it is running:
+
+```bash
+curl -f http://localhost:3002/health
+```
+
+### REST API
+
+The REST API exposes read endpoints over the indexed data.
+
+```bash
+cd services/api
+cp .env.example .env
+cargo run
+```
+
+| Variable       | Required | Example                                          | Description                     |
+| -------------- | -------- | ------------------------------------------------ | ------------------------------- |
+| `DATABASE_URL` | Yes      | `postgres://pulsar:pulsar@localhost:5432/pulsar` | PostgreSQL connection string    |
+| `PORT`         | No       | `3000`                                           | HTTP port for the API           |
+| `CORS_ORIGIN`  | No       | `*`                                              | Allowed CORS origin             |
+
+Example `.env`:
+
+```dotenv
+DATABASE_URL=postgres://pulsar:pulsar@localhost:5432/pulsar
+PORT=3000
+CORS_ORIGIN=*
+```
+
+### Contract Tests
+
+Contract tests run entirely in-process and do not require PostgreSQL, Docker, or a
+running network.
+
+```bash
+cd contracts/payment-processing-contract
+
+# Run the full contract test suite
+cargo test
+
+# Run a single test
+cargo test test_register_merchant_success
+
+# Run with output
+cargo test -- --nocapture
+```
+
+| Variable         | Required | Example | Description                                              |
+| ---------------- | -------- | ------- | -------------------------------------------------------- |
+| `RUST_BACKTRACE` | No       | `1`     | Show backtraces on test failure                          |
+| `RUST_LOG`       | No       | `debug` | Enable verbose logging from the Soroban SDK test harness |
+
+Example `.env` (optional, for debugging):
+
+```dotenv
+RUST_BACKTRACE=1
+RUST_LOG=debug
+```
+
+### Troubleshooting FAQ
+
+**`error: failed to connect to database: Connection refused` / `database not running`**
+
+The service cannot reach PostgreSQL. Confirm the container is up and healthy:
+
+```bash
+docker compose up -d postgres
+docker compose ps postgres        # should show (healthy)
+```
+
+Then verify `DATABASE_URL` in your `.env` points at `localhost:5432` (not the
+Docker service name `postgres`, which only resolves inside the Compose network).
+
+**`missing RPC_URL` / `invalid RPC endpoint` / `failed to fetch ledger`**
+
+The indexer and webhook service require a reachable Soroban RPC endpoint. For a
+local network, start it and confirm the URL:
+
+```bash
+stellar network container start local
+curl -f http://localhost:8000/soroban/rpc
+```
+
+For testnet, use `RPC_URL=https://soroban-testnet.stellar.org`.
+
+**`CONTRACT_ID is not set` / `invalid contract ID`**
+
+Set `CONTRACT_ID` to a valid contract ID starting with `C` (56 characters). Deploy
+the contract first (see [Deploy Contract](#deploy-contract)) or copy the ID from
+`config/local.toml`.
+
+**`Address already in use`**
+
+Another process (often a previously started service or a Compose container) is
+bound to the port. Find and stop it, or change `PORT` in your `.env`:
+
+```bash
+lsof -i :3001
+docker compose down
+```
+
+**`relation "payments" does not exist` / missing tables**
+
+The database schema has not been applied. Run the migrations against your local
+database:
+
+```bash
+docker compose up -d postgres
+# apply migrations (see services/*/migrations or scripts/)
+bash scripts/seed.sh config/local.toml
+```
+
+**Service starts but `/health` never returns `200 OK`**
+
+Check the service logs for the underlying error (`RUST_LOG=debug cargo run`), and
+confirm all required variables from the table above are present in `.env`.
+
+## Docker Compose Network Topology
+
+The `docker-compose.yml` stack does **not** rely on the default bridge network. Instead, it defines two explicit, isolated networks so that a compromised service cannot reach unrelated services on arbitrary ports:
+
+| Network    | Purpose                                   | Attached services                          |
+| ---------- | ----------------------------------------- | ------------------------------------------ |
+| `data-net` | Data plane: database and data consumers  | `postgres`, `indexer`, `analytics`         |
+| `web-net`  | Web plane: public-facing HTTP services    | `api`, `webhook`, `frontend`               |
+
+```
+                    ┌──────────────────────────────┐
+                    │           data-net           │
+                    │                              │
+                    │  postgres ◄── indexer        │
+                    │      ▲                       │
+                    │      └──── analytics         │
+                    └──────────────┬───────────────┘
+                                   │
+                                   │  api (only service on both)
+                                   │
+                    ┌──────────────┴───────────────┐
+                    │            web-net           │
+                    │                              │
+                    │  api ◄── webhook             │
+                    │   ▲                          │
+                    │   └──── frontend             │
+                    └──────────────────────────────┘
+```
+
+### Least-Privilege Rationale
+
+Each service is attached only to the network(s) it actually needs:
+
+- **`postgres`** — `data-net` only. It must never be reachable from the public web tier.
+- **`indexer`** — `data-net` only. It reads/writes the database and has no reason to talk to `webhook` or `frontend`.
+- **`analytics`** — `data-net` only. It queries the database and does not serve HTTP traffic.
+- **`webhook`** — `web-net` only. It receives callbacks and must not be able to reach the database directly.
+- **`frontend`** — `web-net` only. It talks to `api` and nothing else.
+- **`api`** — attached to **both** `data-net` and `web-net`. This is intentional: `api` is the only service that bridges the web tier to the database, so it is the single controlled boundary between the two planes.
+
+Because Docker only allows containers to communicate when they share at least one network, the `indexer` cannot reach the `webhook` service (and vice versa), and neither `webhook` nor `frontend` can connect directly to `postgres`.
+
+### Verifying Network Isolation
+
+Confirm the network assignments:
+
+```bash
+# List the networks defined by the stack
+docker network ls | grep pulsar
+
+# Show which networks each container is attached to
+docker inspect --format '{{.Name}}: {{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' \
+  $(docker compose ps -q)
+```
+
+Verify that cross-network connections are refused. From inside the `indexer` container, a request to the `webhook` service should fail to resolve/connect:
+
+```bash
+# Should fail: indexer (data-net) -> webhook (web-net)
+docker compose exec indexer sh -c 'nc -zv webhook 3002' || echo "Blocked as expected"
+
+# Should fail: webhook (web-net) -> postgres (data-net)
+docker compose exec webhook sh -c 'nc -zv postgres 5432' || echo "Blocked as expected"
+
+# Should succeed: api (both networks) -> postgres (data-net)
+docker compose exec api sh -c 'nc -zv postgres 5432'
+```
+
+If any of the "should fail" commands succeed, a service has been attached to a network it does not need — review its `networks:` block in `docker-compose.yml`.
 
 ## Environment Seeding
 

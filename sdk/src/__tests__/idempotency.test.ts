@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * Tests for processPaymentIdempotent — verifies that PaymentAlreadyExists
  * is treated as a successful idempotent response and not re-thrown.

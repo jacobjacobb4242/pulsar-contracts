@@ -770,6 +770,75 @@ fn test_misc012_admin_can_upgrade_merchant_tier() {
     assert_eq!(client.get_merchant_tier(&merchant), MerchantTier::Premium);
 }
 
+// SC-056: `set_merchant_tier` must emit a structured `merchant_tier_changed`
+// event `(merchant_address, old_tier, new_tier, changed_by)` for each change.
+#[test]
+fn test_sc056_set_merchant_tier_emits_tier_changed_event() {
+    use soroban_sdk::{testutils::Events, IntoVal, Val};
+
+    let (env, client) = setup();
+    let admin = Address::generate(&env);
+    let merchant = Address::generate(&env);
+    client.set_admin(&admins(&env, &admin), &1);
+    client.register_merchant(&merchant, &str(&env, "M"), &str(&env, "D"), &str(&env, "E"), &MerchantCategory::Retail, &None);
+
+    client.set_merchant_tier(&admins(&env, &admin), &merchant, &MerchantTier::Verified);
+
+    let expected_topics: Vec<Val> = (String::from_str(&env, "merchant_tier_changed"),).into_val(&env);
+    let expected_data: Val = (
+        merchant.clone(),
+        MerchantTier::Unverified,
+        MerchantTier::Verified,
+        admin.clone(),
+    )
+        .into_val(&env);
+    assert_eq!(
+        env.events().all().last().unwrap(),
+        (client.address.clone(), expected_topics, expected_data)
+    );
+}
+
+#[test]
+fn test_sc056_tier_changed_event_reports_previous_tier_on_downgrade() {
+    use soroban_sdk::{testutils::Events, IntoVal, Val};
+
+    let (env, client) = setup();
+    let admin = Address::generate(&env);
+    let merchant = Address::generate(&env);
+    client.set_admin(&admins(&env, &admin), &1);
+    client.register_merchant(&merchant, &str(&env, "M"), &str(&env, "D"), &str(&env, "E"), &MerchantCategory::Retail, &None);
+    client.set_merchant_tier(&admins(&env, &admin), &merchant, &MerchantTier::Premium);
+
+    client.set_merchant_tier(&admins(&env, &admin), &merchant, &MerchantTier::Unverified);
+
+    let expected_data: Val = (
+        merchant.clone(),
+        MerchantTier::Premium,
+        MerchantTier::Unverified,
+        admin.clone(),
+    )
+        .into_val(&env);
+    let (_, _, data) = env.events().all().last().unwrap();
+    assert_eq!(data, expected_data);
+}
+
+#[test]
+fn test_sc056_failed_tier_change_emits_no_tier_event() {
+    use soroban_sdk::{testutils::Events, IntoVal, Val};
+
+    let (env, client) = setup();
+    let admin = Address::generate(&env);
+    let stranger = Address::generate(&env);
+    let merchant = Address::generate(&env);
+    client.set_admin(&admins(&env, &admin), &1);
+    client.register_merchant(&merchant, &str(&env, "M"), &str(&env, "D"), &str(&env, "E"), &MerchantCategory::Retail, &None);
+
+    let _ = client.try_set_merchant_tier(&admins(&env, &stranger), &merchant, &MerchantTier::Premium);
+
+    let topic: Vec<Val> = (String::from_str(&env, "merchant_tier_changed"),).into_val(&env);
+    assert!(!env.events().all().iter().any(|(_, t, _)| t == topic));
+}
+
 #[test]
 fn test_misc012_set_tier_unauthorized_without_admin_quorum() {
     let (env, client) = setup();

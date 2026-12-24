@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * Standardized error response format:
  * { "error": { "code": string, "message": string, "requestId"?: string } }

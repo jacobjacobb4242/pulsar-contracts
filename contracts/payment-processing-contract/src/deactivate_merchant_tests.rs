@@ -215,3 +215,34 @@ fn test_misc035_self_deactivate_cancels_subscriptions() {
         SubscriptionStatus::Cancelled
     );
 }
+
+// ── #384 / SC-058: re-registration of a deactivated merchant address ─────────
+
+/// The documented behaviour is that a deactivated merchant address remains
+/// registered in storage, so attempting to register the same address again
+/// must fail with `MerchantAlreadyRegistered` (no re-registration).
+#[test]
+fn test_register_deactivated_merchant_address() {
+    let (env, client) = setup();
+    let (_admin, merchant) = setup_merchant(&env, &client);
+
+    // Deactivate the merchant
+    client.deactivate_merchant(&merchant, &None);
+    assert!(!client.get_merchant(&merchant).active);
+
+    // Attempt to re-register the same address
+    let result = client.try_register_merchant(
+        &merchant,
+        &s(&env, "New Store"),
+        &s(&env, "A new store"),
+        &s(&env, "new@example.com"),
+        &MerchantCategory::Retail,
+        &None,
+    );
+    assert_eq!(result, Err(Ok(PaymentError::MerchantAlreadyRegistered)));
+
+    // The original record must remain intact and inactive
+    let record = client.get_merchant(&merchant);
+    assert!(!record.active);
+    assert_eq!(record.name, s(&env, "Test Store"));
+}

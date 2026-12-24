@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import React, { useState } from "react";
 import { Spinner } from "./ContractCallStatus";
 import type { PaymentRecord } from "../contract";

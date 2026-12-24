@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import React, { useState, useEffect, useCallback } from "react";
 import { useWallet } from "../useWallet";
 import { FilterBar } from "./FilterBar";

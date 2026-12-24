@@ -55,8 +55,12 @@ RUN groupadd --system --gid 10001 app \
 
 WORKDIR /app
 
+# Ensure the application directory is owned by the unprivileged user so the
+# runtime process can read/write as needed without root privileges.
+RUN chown -R app:app /app
+
 # Copy only the compiled WASM artifact and required configuration files.
-COPY --from=builder /build/payment_processing.wasm /app/payment_processing.wasm
+COPY --from=builder --chown=app:app /build/payment_processing.wasm /app/payment_processing.wasm
 COPY --chown=app:app config /app/config
 
 # Drop privileges.
