@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import express from "express";
 import cors from "cors";
 import { createRouter } from "./api";

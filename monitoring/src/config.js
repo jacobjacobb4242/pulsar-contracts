@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * config.js — Runtime configuration for the Pulsar contract monitor.
  *
@@ -87,6 +88,31 @@ const config = {
   alertWebhookUrl: process.env.ALERT_WEBHOOK_URL || "",
 };
 
+/**
+ * Redact a URL so that only the scheme and host are retained.
+ *
+ * Webhook URLs (Slack, PagerDuty, etc.) frequently embed secret tokens in
+ * their path or query string.  Logging the full URL would leak those secrets
+ * into log aggregation systems, so we expose only `scheme://host`.
+ *
+ * @param {string} url - The URL to redact.
+ * @returns {string} `scheme://host`, or "[redacted]" for empty/invalid input.
+ */
+function redactUrl(url) {
+  if (typeof url !== "string" || url.trim() === "") {
+    return "[redacted]";
+  }
+  try {
+    const parsed = new URL(url);
+    if (!parsed.protocol || !parsed.host) {
+      return "[redacted]";
+    }
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return "[redacted]";
+  }
+}
+
 // Validate required fields at startup.
 if (!config.contractId) {
   console.warn(
@@ -101,10 +127,11 @@ if (!config.contractId) {
 if (!config.horizonUrl.startsWith("https:")) {
   console.warn(
     "[config] WARNING: HORIZON_URL does not use https: (" +
-      config.horizonUrl +
+      redactUrl(config.horizonUrl) +
       "). The monitoring service should only connect to official Horizon URLs " +
       "or audited mirrors over HTTPS."
   );
 }
 
 module.exports = config;
+module.exports.redactUrl = redactUrl;

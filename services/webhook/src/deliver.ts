@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import https from "https";
 import http from "http";
 import { URL } from "url";

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { useState, useCallback } from "react";
 
 type CopyStatus = "idle" | "copied" | "error";

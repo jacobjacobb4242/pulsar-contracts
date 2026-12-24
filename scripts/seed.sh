@@ -5,7 +5,9 @@
 # Populates a local or testnet environment with sample merchants, payments, and refunds.
 #
 # Usage: bash scripts/seed.sh [config_file]
+#        bash scripts/seed.sh --clean [config_file]
 # Example: bash scripts/seed.sh config/local.toml
+# Example: bash scripts/seed.sh --clean config/local.toml
 
 set -e
 
@@ -13,7 +15,20 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(dirname "$SCRIPT_DIR")"
-CONFIG_FILE="${1:-$REPO_ROOT/config/local.toml}"
+CONFIG_FILE="$REPO_ROOT/config/local.toml"
+CLEAN_MODE=false
+
+# Parse arguments: support --clean/--teardown to remove seeded data instead of seeding
+for arg in "$@"; do
+    case "$arg" in
+        --clean|--teardown)
+            CLEAN_MODE=true
+            ;;
+        *)
+            CONFIG_FILE="$arg"
+            ;;
+    esac
+done
 
 # Colors for output
 RED='\033[0;31m'
@@ -58,6 +73,15 @@ parse_config() {
 # ── Main Script ───────────────────────────────────────────────────────────────
 
 main() {
+    if [ "$CLEAN_MODE" = true ]; then
+        log_info "Clean mode requested: delegating to scripts/teardown.sh"
+        if [ ! -f "$SCRIPT_DIR/teardown.sh" ]; then
+            log_error "Teardown script not found: $SCRIPT_DIR/teardown.sh"
+            exit 1
+        fi
+        exec bash "$SCRIPT_DIR/teardown.sh" "$CONFIG_FILE"
+    fi
+
     log_info "Pulsar Contract Seeding Script"
     log_info "Config file: $CONFIG_FILE"
     echo ""

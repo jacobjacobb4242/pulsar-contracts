@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * Pulsar API client with AbortController-based request cancellation.
  *
@@ -88,38 +89,46 @@ export function cancellable() {
   return { signal: controller.signal, cancel: () => controller.abort() };
 }
 
-export function createApiClient({ baseUrl = DEFAULT_BASE_URL } = {}) {
+export function createApiClient({ baseUrl = DEFAULT_BASE_URL, apiVersion = "v1" } = {}) {
   const opts = { baseUrl };
+  const apiBase = `/api/${apiVersion}`;
 
   return {
     /** Returns a { signal, cancel } pair for manual cancellation. */
     cancellable,
 
+    // ── Meta ─────────────────────────────────────────────────────────────────
+
+    /** Lists supported API versions with deprecation dates. */
+    getApiVersions({ signal, requestId } = {}) {
+      return apiFetch("/api", { ...opts, signal, requestId });
+    },
+
     // ── Merchants ────────────────────────────────────────────────────────────
 
     registerMerchant(data, { signal, requestId } = {}) {
-      return apiFetch("/api/merchants", { ...opts, method: "POST", body: data, signal, requestId });
+      return apiFetch(`${apiBase}/merchants`, { ...opts, method: "POST", body: data, signal, requestId });
     },
 
     getMerchant(id, { signal, requestId } = {}) {
-      return apiFetch(`/api/merchants/${encodeURIComponent(id)}`, { ...opts, signal, requestId });
+      return apiFetch(`${apiBase}/merchants/${encodeURIComponent(id)}`, { ...opts, signal, requestId });
     },
 
     // ── Payments ─────────────────────────────────────────────────────────────
 
     processPayment(data, { signal, requestId } = {}) {
-      return apiFetch("/api/payments", { ...opts, method: "POST", body: data, signal, requestId });
+      return apiFetch(`${apiBase}/payments`, { ...opts, method: "POST", body: data, signal, requestId });
     },
 
     getPayment(id, caller, { signal, requestId } = {}) {
-      return apiFetch(`/api/payments/${encodeURIComponent(id)}?caller=${encodeURIComponent(caller)}`, { ...opts, signal, requestId });
+      return apiFetch(`${apiBase}/payments/${encodeURIComponent(id)}?caller=${encodeURIComponent(caller)}`, { ...opts, signal, requestId });
     },
 
     listPayments(params = {}, { signal, requestId } = {}) {
       const qs = new URLSearchParams(
         Object.entries(params).filter(([, v]) => v != null)
       ).toString();
-      return apiFetch(`/api/payments${qs ? `?${qs}` : ""}`, { ...opts, signal, requestId });
+      return apiFetch(`${apiBase}/payments${qs ? `?${qs}` : ""}`, { ...opts, signal, requestId });
     },
 
     // ── Refunds ──────────────────────────────────────────────────────────────
@@ -132,7 +141,7 @@ export function createApiClient({ baseUrl = DEFAULT_BASE_URL } = {}) {
       const qs = new URLSearchParams(
         Object.entries(params).filter(([, v]) => v != null)
       ).toString();
-      return apiFetch(`/api/refunds${qs ? `?${qs}` : ""}`, { ...opts, signal });
+      return apiFetch(`${apiBase}/refunds${qs ? `?${qs}` : ""}`, { ...opts, signal });
     },
 
     /**

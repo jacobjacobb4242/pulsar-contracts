@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * monitor.test.js — Unit tests for the Pulsar contract monitor.
  *
@@ -340,5 +341,81 @@ describe("Alert webhook retry", () => {
     await mod.sendAlert({ type: "test", message: "hello" });
 
     assert.equal(attempts, 0, "no POST should be made without a webhook URL");
+  });
+});
+
+// ── Webhook URL redaction ──────────────────────────────────────────────────
+
+describe("redactWebhookUrl", () => {
+  const { redactWebhookUrl } = require("./monitor");
+
+  it("keeps only scheme and host for a full webhook URL with token/path", () => {
+    const url = "https://hooks.slack.com/services/T000/B000/SUPERSECRETTOKEN";
+    const redacted = redactWebhookUrl(url);
+
+    assert.equal(redacted, "https://hooks.slack.com");
+    assert.ok(!redacted.includes("SUPERSECRETTOKEN"));
+    assert.ok(!redacted.includes("/services/"));
+  });
+
+  it("strips query string credentials", () => {
+    const url = "https://events.pagerduty.com/v2/enqueue?routing_key=abc123&token=xyz";
+    const redacted = redactWebhookUrl(url);
+
+    assert.equal(redacted, "https://events.pagerduty.com");
+    assert.ok(!redacted.includes("routing_key"));
+    assert.ok(!redacted.includes("abc123"));
+    assert.ok(!redacted.includes("xyz"));
+  });
+
+  it("returns an empty string for an empty input", () => {
+    assert.equal(redactWebhookUrl(""), "");
+  });
+
+  it("falls back to [redacted] for malformed input", () => {
+    assert.equal(redactWebhookUrl("not a url"), "[redacted]");
+    assert.equal(redactWebhookUrl("://missing-scheme"), "[redacted]");
+  });
+});
+
+describe("monitor startup log", () => {
+  it("does not log the raw alertWebhookUrl", () => {
+    const secretToken = "SUPERSECRETTOKEN";
+    const webhookUrl = `https://hooks.slack.com/services/T000/B000/${secretToken}`;
+
+    const savedWebhook = process.env.ALERT_WEBHOOK_URL;
+    const savedLog = console.log;
+    const logs = [];
+    console.log = (...args) => logs.push(args.join(" "));
+
+    try {
+      process.env.ALERT_WEBHOOK_URL = webhookUrl;
+      const configPath = require.resolve("./config");
+      const monitorPath = require.resolve("./monitor");
+      delete require.cache[configPath];
+      delete require.cache[monitorPath];
+
+      require("./monitor");
+
+      const allLogs = logs.join("\n");
+      assert.ok(
+        !allLogs.includes(secretToken),
+        `Startup log must not contain the raw webhook token, got: ${allLogs}`
+      );
+      assert.ok(
+        !allLogs.includes("/services/"),
+        `Startup log must not contain the webhook path, got: ${allLogs}`
+      );
+      assert.ok(
+        allLogs.includes("https://hooks.slack.com"),
+        `Startup log should include the redacted webhook host, got: ${allLogs}`
+      );
+    } finally {
+      console.log = savedLog;
+      if (savedWebhook === undefined) delete process.env.ALERT_WEBHOOK_URL;
+      else process.env.ALERT_WEBHOOK_URL = savedWebhook;
+      delete require.cache[require.resolve("./config")];
+      delete require.cache[require.resolve("./monitor")];
+    }
   });
 });

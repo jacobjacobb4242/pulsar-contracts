@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * Stellar contract client — thin wrapper around stellar-sdk contract invocation.
  * Reads CONTRACT_ID, STELLAR_NETWORK, STELLAR_RPC_URL from environment.

@@ -1,8 +1,11 @@
+// SPDX-License-Identifier: MIT
 import React, { useEffect, useState } from 'react';
 import PaymentTable from './PaymentTable';
 
 const API = process.env.REACT_APP_INDEXER_URL || 'http://localhost:3001';
 const PAGE_SIZE = 20;
+const STELLAR_NETWORK = (process.env.REACT_APP_STELLAR_NETWORK || 'testnet').toLowerCase() === 'mainnet' ? 'public' : 'testnet';
+const explorerTxUrl = (txHash) => `https://stellar.expert/explorer/${STELLAR_NETWORK}/tx/${txHash}`;
 
 function StatusBadge({ status }) {
   const cls = {
@@ -61,6 +64,26 @@ export default function PaymentHistory({ merchantAddress }) {
     <section aria-labelledby="payments-heading">
       <h2 id="payments-heading">Payment History</h2>
       <PaymentTable payments={payments} />
+      {pageItems.length > 0 && (
+        <ul className="payment-explorer-links">
+          {pageItems.map((p, i) => (
+            <li key={p.id || p.tx_hash || i}>
+              {p.tx_hash ? (
+                <a
+                  href={explorerTxUrl(p.tx_hash)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="View transaction on Stellar Explorer"
+                >
+                  {p.tx_hash}
+                </a>
+              ) : (
+                <span>{p.id || 'Unknown'}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }

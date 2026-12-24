@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import React, { useState, useReducer } from 'react';
 
 const API = process.env.REACT_APP_API_URL || 'http://localhost:3001';

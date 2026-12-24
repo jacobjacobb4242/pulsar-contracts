@@ -14,9 +14,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Stellar CLI
-RUN curl -sSL https://raw.githubusercontent.com/stellar/stellar-cli/main/install.sh | bash
-ENV PATH="/root/.local/bin:${PATH}"
+# Create a non-root user to run the development server (SEC-025)
+RUN useradd -m -s /bin/bash pulsar
+
+# Install Stellar CLI into a shared location accessible to the non-root user
+RUN curl -sSL https://raw.githubusercontent.com/stellar/stellar-cli/main/install.sh | bash \
+    && mv /root/.local/bin/stellar /usr/local/bin/stellar \
+    && chmod 755 /usr/local/bin/stellar
+ENV PATH="/usr/local/bin:/home/pulsar/.local/bin:${PATH}"
 
 # Add WASM target
 RUN rustup target add wasm32-unknown-unknown
@@ -24,6 +29,12 @@ RUN rustup target add wasm32-unknown-unknown
 # Install cargo tools
 RUN cargo install cargo-audit --version 0.21.2 --locked
 
+# Ensure the non-root user can read/write the workspace and cargo/rustup paths
+RUN mkdir -p /workspace \
+    && chown -R pulsar:pulsar /workspace /usr/local/cargo /usr/local/rustup
+
 WORKDIR /workspace
+
+USER pulsar
 
 CMD ["bash"]

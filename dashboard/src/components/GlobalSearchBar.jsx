@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import React, { useState, useRef, useId, useCallback } from 'react';
 import './GlobalSearchBar.css';
 

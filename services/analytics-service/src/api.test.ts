@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 import { createApp } from './api';
@@ -52,5 +53,46 @@ describe('analytics API authentication', () => {
         .set('Authorization', `Bearer ${validKey}`);
       expect(auth.status).toBe(200);
     }
+  });
+
+  it('returns an empty-state meta payload for trends when no data exists', async () => {
+    const start = '2024-01-01';
+    const end = '2024-01-31';
+    const res = await request(app)
+      .get(`/analytics/trends?start=${start}&end=${end}`)
+      .set('Authorization', `Bearer ${validKey}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.trends).toEqual([]);
+    expect(res.body.meta).toEqual({ start, end, record_count: 0 });
+    expect(res.body.empty).toBe(true);
+  });
+});
+
+describe('analytics API summary response schema', () => {
+  const validKey = 'test-analytics-key';
+  let app: ReturnType<typeof createApp>;
+
+  beforeEach(() => {
+    process.env.ANALYTICS_API_KEYS = validKey;
+    app = createApp();
+  });
+
+  afterEach(() => {
+    delete process.env.ANALYTICS_API_KEYS;
+  });
+
+  // Snapshot test for GET /analytics/summary.
+  // The snapshot covers payment_count, total_payment_volume, refund_count,
+  // refund_rate, top_merchants_by_volume and any other fields returned by the
+  // endpoint. If the response schema changes intentionally, update the
+  // snapshot manually (e.g. `vitest -u`) and review the diff carefully.
+  it('matches the summary response snapshot', async () => {
+    const res = await request(app)
+      .get('/analytics/summary')
+      .set('Authorization', `Bearer ${validKey}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchSnapshot();
   });
 });

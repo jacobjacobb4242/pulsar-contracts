@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { useState, useCallback } from 'react';
 import {
   isConnected as freighterIsConnected,

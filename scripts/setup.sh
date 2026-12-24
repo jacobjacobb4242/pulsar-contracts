@@ -50,6 +50,76 @@ version_ge() {
   return 0  # equal counts as >=
 }
 
+# ── Requirement checks ────────────────────────────────────────────────────────
+# Verifies that all required CLI tools are installed and meet minimum versions.
+# Fails fast (non-zero exit) before any state-changing step runs.
+check_requirements() {
+  local missing=()
+  local tool required current
+
+  # rustup >= 1.27.0
+  if ! command -v rustup &>/dev/null; then
+    missing+=("rustup (>= 1.27.0) — not installed")
+  else
+    current="$(rustup --version 2>/dev/null | head -1 | awk '{print $2}')"
+    if ! version_ge "${current:-0}" "1.27.0"; then
+      missing+=("rustup (>= 1.27.0) — found ${current:-unknown}")
+    fi
+  fi
+
+  # cargo >= 1.79.0
+  if ! command -v cargo &>/dev/null; then
+    missing+=("cargo (>= 1.79.0) — not installed")
+  else
+    current="$(cargo --version 2>/dev/null | awk '{print $2}')"
+    if ! version_ge "${current:-0}" "1.79.0"; then
+      missing+=("cargo (>= 1.79.0) — found ${current:-unknown}")
+    fi
+  fi
+
+  # node >= 18.0.0
+  if ! command -v node &>/dev/null; then
+    missing+=("node (>= 18.0.0) — not installed")
+  else
+    current="$(node --version 2>/dev/null | sed 's/^v//')"
+    if ! version_ge "${current:-0}" "18.0.0"; then
+      missing+=("node (>= 18.0.0) — found ${current:-unknown}")
+    fi
+  fi
+
+  # npm >= 9.0.0
+  if ! command -v npm &>/dev/null; then
+    missing+=("npm (>= 9.0.0) — not installed")
+  else
+    current="$(npm --version 2>/dev/null | head -1)"
+    if ! version_ge "${current:-0}" "9.0.0"; then
+      missing+=("npm (>= 9.0.0) — found ${current:-unknown}")
+    fi
+  fi
+
+  # stellar >= 21.0.0
+  if ! command -v stellar &>/dev/null; then
+    missing+=("stellar (>= 21.0.0) — not installed")
+  else
+    current="$(stellar --version 2>/dev/null | head -1 | awk '{print $2}')"
+    if ! version_ge "${current:-0}" "21.0.0"; then
+      missing+=("stellar (>= 21.0.0) — found ${current:-unknown}")
+    fi
+  fi
+
+  if [ "${#missing[@]}" -gt 0 ]; then
+    error "Missing or outdated required tools:"
+    for tool in "${missing[@]}"; do
+      echo -e "${RED}  - ${tool}${NC}" >&2
+    done
+    echo "" >&2
+    echo "Please install/upgrade the tools listed above and re-run this script." >&2
+    exit 1
+  fi
+
+  success "All required tools are installed and meet minimum versions"
+}
+
 # ── Platform detection ────────────────────────────────────────────────────────
 OS="$(uname -s)"
 case "$OS" in
@@ -148,6 +218,8 @@ main() {
   echo "  Pulsar Contracts — Developer Setup"
   echo "=============================================="
   echo ""
+
+  check_requirements
 
   install_rust
   install_wasm_target

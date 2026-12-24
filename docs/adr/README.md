@@ -19,6 +19,7 @@ new contributors understand trade-offs and avoid re-litigating settled decisions
 | [ADR-0006](./0006-payment-id-index-cap.md) | Cap Merchant/Payer Payment-ID Index at 10,000 Entries (SC-013) | Accepted |
 | [ADR-0007](./0007-subscription-payment-model.md) | Subscription Payment Model | Accepted |
 | [ADR-0008](./0008-merchant-category-management.md) | Merchant Category Management | Accepted |
+| [ADR-0009](./0009-whitelist-enforcement-model.md) | Merchant Whitelist Enforcement Model (SC-065) | Accepted |
 
 ## Creating a new ADR
 

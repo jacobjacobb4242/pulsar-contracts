@@ -81,6 +81,37 @@ your code:
 > rustup component add rustfmt clippy
 > ```
 
+## IDE Setup
+
+The repository ships with editor configuration so that code search, symbol
+indexing, and formatting work out of the box. `rust-analyzer` provides code
+search and symbol indexing across the Rust workspace (contracts and services),
+so make sure it is enabled in your editor.
+
+### VS Code
+
+1. Open the repository root in VS Code.
+2. When prompted, install the recommended extensions — they are listed in
+   `.vscode/extensions.json`:
+   - **rust-analyzer** (`rust-lang.rust-analyzer`) — language server, code
+     search, and symbol indexing for the Rust workspace.
+   - **Even Better TOML** (`tamasfe.even-better-toml`) — schema-aware TOML
+     editing for `Cargo.toml` and config files.
+   - **crates** (`seraydar.crates`) — inline dependency version hints and
+     docs for crates in `Cargo.toml`.
+3. The recommended rust-analyzer settings are committed in
+   `.vscode/settings.json` and are applied automatically when you open the
+   workspace. No manual configuration is required.
+
+### JetBrains / RustRover
+
+1. Open the repository root in RustRover (or IntelliJ IDEA with the Rust
+   plugin).
+2. The committed `.idea/` configuration is picked up automatically, including
+   the Rust toolchain, formatting, and inspection settings.
+3. If your local toolchain differs, adjust it under
+   **Settings → Rust → Toolchain** — do not commit machine-specific paths.
+
 ## Code Standards
 
 - **Formatting**: run `cargo fmt` before committing.
@@ -235,6 +266,25 @@ cannot bypass them. Maintainers (repo admins) can view and edit the settings
 at:
 `https://github.com/queenannaE/pulsar-contracts/settings/branches`
 
+### `develop` branch protection
+
+The `develop` branch is used for pre-release integration and is protected with
+the following enforced settings:
+
+| Rule | Setting |
+|------|---------|
+| Required approving reviews | At least **1** before merging |
+| Required status checks | All CI jobs must pass (see the list above) |
+| No direct pushes | All changes must arrive via a pull request |
+| No force-pushes | `git push --force` to `develop` is rejected |
+
+Direct pushes and force-pushes to `develop` are prohibited so that no change
+can bypass CI or review before it reaches the integration branch.
+
+These rules are enforced via GitHub branch protection settings and must be
+verified in the repository settings (Settings → Branches) at:
+`https://github.com/queenannaE/pulsar-contracts/settings/branches`
+
 ## Tagging Convention
 
 Release tags **must** follow [semantic versioning](https://semver.org/) in the
@@ -262,6 +312,38 @@ git tag v1
 - Write a clear description of what changed and why.
 - Reference any related issues with `Closes #<issue>`.
 - All CI checks must pass before merging.
+
+### PR Size Guidance
+
+Large pull requests are hard to review and slow down the merge process. As a
+rule of thumb, **keep PRs under 400 changed lines** (additions + deletions).
+If a change is larger, split it into smaller, logically independent PRs that
+can be reviewed and merged in sequence.
+
+Every PR is automatically labelled by the PR size labeler workflow
+(`.github/workflows/pr-size-labeler.yml`) based on its total changed lines:
+
+| Label | Changed lines |
+|---|---|
+| `size/small` | 1–100 |
+| `size/medium` | 101–250 |
+| `size/large` | 251–400 |
+| `size/xl` | 401+ |
+
+PRs larger than **400 changed lines** receive an automated warning comment
+asking the author to consider splitting the change. The warning is advisory —
+it does not block merging — but reviewers may request a split before
+approving.
+
+### Automatic Reviewer Assignment
+
+Reviewers are assigned automatically based on the paths touched by a PR via
+[`.github/CODEOWNERS`](.github/CODEOWNERS). When you open a PR, GitHub requests
+a review from the code owner(s) of the changed files. If your change spans
+areas owned by different people, each of them will be requested. Keep this in
+mind when scoping PRs: a focused PR touching one area is reviewed faster than
+one that crosses many ownership boundaries.
+=======
 
 ## Reporting Issues
 

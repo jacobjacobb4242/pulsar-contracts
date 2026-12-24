@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 require('dotenv').config();
 const { SorobanRpc, Networks } = require('@stellar/stellar-sdk');
 const { Pool } = require('pg');
@@ -99,11 +100,19 @@ process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
 // ── REST API ──────────────────────────────────────────────────────────────────
 
-app.get('/health', (req, res) => {
+app.get('/health', async (req, res) => {
   if (shuttingDown) {
     return res.status(503).json({ status: 'shutting_down' });
   }
-  res.json({ status: 'ok' });
+  try {
+    await db.query('SELECT 1');
+    const { rows } = await db.query('SELECT MAX(ledger) AS last FROM events');
+    const lastIndexedLedger = Number(rows[0]?.last) || 0;
+    res.status(200).json({ status: 'ok', lastIndexedLedger, dbConnected: true });
+  } catch (err) {
+    logErrorWithRequestId(req.requestId, 'Health check failed:', err.message);
+    res.status(503).json({ status: 'error', lastIndexedLedger: null, dbConnected: false });
+  }
 });
 
 app.get('/events', async (req, res) => {
@@ -126,15 +135,6 @@ app.get('/events/:type', async (req, res) => {
     [req.params.type]
   );
   res.json(rows);
-});
-
-app.get('/health', async (req, res) => {
-  try {
-    await db.query('SELECT 1');
-    res.status(200).json({ status: 'ok' });
-  } catch (err) {
-    res.status(503).json({ status: 'down' });
-  }
 });
 
 app.listen(PORT, () => console.log(`API listening on port ${PORT}`));

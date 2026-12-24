@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import express from "express";
 import { randomUUID } from "crypto";
 import { createAnalyticsRouter } from "./api";

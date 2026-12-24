@@ -47,6 +47,29 @@ soroban contract invoke \
 Pass `enabled: false` to `set_whitelist_mode`. This allows any address to
 register freely — suitable for testnets or permissionless deployments.
 
+### Deactivated merchants and re-registration
+
+A deactivated merchant address **may re-register** via `register_merchant`.
+Deactivation is a reversible state, not a permanent ban: the merchant record
+remains in storage with its `active` flag set to `false`, and calling
+`register_merchant` again from that same address reactivates the existing
+record (resetting it to an active merchant) rather than creating a duplicate
+entry. This keeps the merchant index free of duplicate addresses and preserves
+the address's history.
+
+Re-registration is still subject to the same anti-spam protections as a first
+registration:
+
+- If whitelist mode is enabled, the address must be re-approved by an admin
+  via `approve_merchant_registration` before it can re-register; otherwise the
+  call fails with `Unauthorized`.
+- If whitelist mode is disabled, the address may re-register freely, exactly as
+  any other address can.
+
+Note that a deactivated address is never treated as "already registered" for
+the purposes of `MerchantAlreadyRegistered`; that error is reserved for
+addresses that are currently active.
+
 ## Trade-offs
 
 | Approach | Pros | Cons |

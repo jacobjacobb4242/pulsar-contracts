@@ -26,17 +26,43 @@ export SOURCE_SECRET_KEY=<secret_key_with_funds>
 npm start
 ```
 
+### Running in isolation
+
+The API can be run on its own without the rest of the stack. Make sure `CONTRACT_ID`, `STELLAR_NETWORK`, `STELLAR_RPC_URL` and `SOURCE_SECRET_KEY` are set (see [Configuration](#configuration) above), then start the server with `npm start` or `npm run dev`. For per-service commands, example `.env` values and troubleshooting tips, see the [Running Services Individually](../docs/DEVELOPMENT.md#running-services-individually) section of `docs/DEVELOPMENT.md`.
+
 Development mode (auto-restart):
 
 ```bash
 npm run dev
 ```
 
+## API Versioning
+
+All resource routes are versioned under `/api/v1/`. Breaking changes to request or response schemas are introduced as a new version (e.g. `/api/v2/`), with the previous version supported for a 6-month overlap period.
+
+**GET /api**
+
+Meta endpoint listing supported API versions along with their status and deprecation dates.
+
+Example response:
+```json
+{
+  "versions": [
+    {
+      "version": "v1",
+      "status": "current",
+      "deprecated_at": null,
+      "sunset_at": null
+    }
+  ]
+}
+```
+
 ## Endpoints
 
 ### Merchants
 
-**POST /api/merchants**
+**POST /api/v1/merchants**
 
 Register a merchant.
 
@@ -51,13 +77,13 @@ Request body:
 }
 ```
 
-**GET /api/merchants/:id**
+**GET /api/v1/merchants/:id**
 
 Retrieve merchant information.
 
 ### Payments
 
-**POST /api/payments**
+**POST /api/v1/payments**
 
 Process a payment with signature verification.
 
@@ -78,14 +104,14 @@ Request body:
 }
 ```
 
-**GET /api/payments/:id?caller=G...**
+**GET /api/v1/payments/:id?caller=G...**
 
 Retrieve a payment record by order ID.
 
 Query parameters:
 - `caller` (required): Address requesting the record
 
-**GET /api/payments?merchant=G...**
+**GET /api/v1/payments?merchant=G...**
 
 List merchant payment history with filtering/pagination.
 
