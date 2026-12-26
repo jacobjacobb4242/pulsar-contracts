@@ -197,6 +197,29 @@ export function createRouter(rpcUrl: string, contractId: string): express.Router
     res.status(200).set("X-Health-Duration-Ms", durationMs.toString()).json(payload);
   });
 
+  // ── Webhook registration rate limit ────────────────────────────────────────
+  //
+  // Per-merchant sliding-window rate limit: 10 registrations per hour.
+  const REGISTER_RATE_LIMIT = 10;
+  const REGISTER_RATE_WINDOW_MS = 60 * 60 * 1000;
+  const registerCallTimestamps = new Map<string, number[]>();
+
+  function isRegisterRateLimited(merchantAddress: string): boolean {
+    const key = merchantAddress.toLowerCase();
+    const now = Date.now();
+    const cutoff = now - REGISTER_RATE_WINDOW_MS;
+    const recent = (registerCallTimestamps.get(key) ?? []).filter(
+      (ts) => ts > cutoff,
+    );
+    if (recent.length >= REGISTER_RATE_LIMIT) {
+      registerCallTimestamps.set(key, recent);
+      return true;
+    }
+    recent.push(now);
+    registerCallTimestamps.set(key, recent);
+    return false;
+  }
+
   // POST /webhooks — begin registration of a webhook URL for a merchant.
   //
   // Creates a pending registration and sends a challenge token to the target

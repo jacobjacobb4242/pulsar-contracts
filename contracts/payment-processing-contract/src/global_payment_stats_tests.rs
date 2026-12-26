@@ -26,7 +26,7 @@ use ed25519_dalek::{Signer, SigningKey};
 
 use crate::{
     error::PaymentError,
-    types::{MerchantCategory, PaymentOrder},
+    types::{MerchantCategory, PaymentOrder, StatusFilter},
     PaymentContract, PaymentContractClient,
 };
 
@@ -333,4 +333,86 @@ fn test_t030_global_stats_unchanged_while_paused() {
     assert_eq!(post_unpause.total_volume, pre_pause.total_volume);
     assert_eq!(post_unpause.total_refunds, pre_pause.total_refunds);
     assert_eq!(post_unpause.total_refund_volume, pre_pause.total_refund_volume);
+}
+
+// ── T-043: status filter for refunded payments ────────────────────────────────
+
+/// Processes three payments (amounts 100, 200, 300) and refunds:
+///   - GS_001 fully (100)
+///   - GS_002 partially (50 of 200)
+///   - GS_003 not at all
+/// Returns `(admin, merchant, payer, token)`.
+fn setup_refunded_payments(
+    env: &Env,
+    client: &PaymentContractClient,
+) -> (Address, Address, Address, Address) {
+    let (admin, merchant, payer, token) = setup_three_payments(env, client);
+
+    // Fully refund GS_001 (amount 100)
+    client.refund_payment(&merchant, &b(env, "GS_001"), &100);
+
+    // Partially refund GS_002 (amount 200 → refund 50)
+    client.refund_payment(&merchant, &b(env, "GS_002"), &50);
+
+    (admin, merchant, payer, token)
+}
+
+/// `StatusFilter::FullyRefunded` must count only the fully refunded payment.
+#[test]
+fn test_t043_status_filter_fully_refunded() {
+    let (env, client) = setup();
+    let (admin, _merchant, _payer, _token) = setup_refunded_payments(&env, &client);
+
+    let stats = client.get_global_payment_stats(
+        &admin_vec(&env, &admin),
+        &None,
+        &None,
+        &StatusFilter::FullyRefunded,
+    );
+
+    // Only GS_001 (amount 100) is fully refunded
+    assert_eq!(stats.total_payments, 1);
+    assert_eq!(stats.total_volume, 100);
+    assert_eq!(stats.total_refunds, 1);
+    assert_eq!(stats.total_refund_volume, 100);
+}
+
+/// `StatusFilter::PartiallyRefunded` must count only the partially refunded payment.
+#[test]
+fn test_t043_status_filter_partially_refunded() {
+    let (env, client) = setup();
+    let (admin, _merchant, _payer, _token) = setup_refunded_payments(&env, &client);
+
+    let stats = client.get_global_payment_stats(
+        &admin_vec(&env, &admin),
+        &None,
+        &None,
+        &StatusFilter::PartiallyRefunded,
+    );
+
+    // Only GS_002 (amount 200, refunded 50) is partially refunded
+    assert_eq!(stats.total_payments, 1);
+    assert_eq!(stats.total_volume, 200);
+    assert_eq!(stats.total_refunds, 1);
+    assert_eq!(stats.total_refund_volume, 50);
+}
+
+/// The unfiltered (`Any`) query must still include all three payments, so the
+/// filtered counts above are strictly a subset of the global totals.
+#[test]
+fn test_t043_status_filter_any_includes_all_payments() {
+    let (env, client) = setup();
+    let (admin, _merchant, _payer, _token) = setup_refunded_payments(&env, &client);
+
+    let stats = client.get_global_payment_stats(
+        &admin_vec(&env, &admin),
+        &None,
+        &None,
+        &StatusFilter::Any,
+    );
+
+    assert_eq!(stats.total_payments, 3);
+    assert_eq!(stats.total_volume, 600); // 100 + 200 + 300
+    assert_eq!(stats.total_refunds, 2);
+    assert_eq!(stats.total_refund_volume, 150); // 100 + 50
 }
