@@ -6,19 +6,40 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "nodemon src/index.js",
-    "test": "node --test",
-    "coverage": "node --test --experimental-test-coverage"
+    "test": "c8 node --test",
+    "coverage": "npm test"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "^12.0.0",
     "express": "^4.18.2",
     "pg": "^8.11.3",
-    "dotenv": "^16.3.1"
+    "dotenv": "^16.3.1",
+    "pino": "^9.5.0"
   },
   "devDependencies": {
     "nodemon": "^3.0.2",
     "eslint": "^8.57.0",
     "@typescript-eslint/parser": "^7.0.0",
-    "@typescript-eslint/eslint-plugin": "^7.0.0"
+    "@typescript-eslint/eslint-plugin": "^7.0.0",
+    "c8": "^10.1.2"
+  },
+  "c8": {
+    "all": true,
+    "src": [
+      "src"
+    ],
+    "include": [
+      "src/**/*.js"
+    ],
+    "exclude": [
+      "**/*.test.*"
+    ],
+    "reporter": [
+      "text",
+      "lcov",
+      "json-summary"
+    ],
+    "check-coverage": true,
+    "lines": 70
   }
 }

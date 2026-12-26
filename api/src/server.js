@@ -2,6 +2,7 @@
 import express from "express";
 import morgan from "morgan";
 import { randomUUID } from "crypto";
+import { installLogger } from "./logger.js";
 import { errorMiddleware } from "./middleware/errors.js";
 import { auditMiddleware } from "./middleware/audit.js";
 import merchantsRouter from "./routes/merchants.js";

@@ -2,6 +2,8 @@
 import express, { Request, Response, NextFunction } from "express";
 import { Pool } from "pg";
 import { AnalyticsCache, cacheTtlFromEnv } from "./cache";
+import { createRateLimiter } from "./middleware/rateLimit";
+import { intFromEnv } from "./env";
 
 /** Standard error response body shared across all services. */
 export interface ErrorBody {
@@ -28,7 +30,7 @@ export class ApiError extends Error {
 function requestIdFor(req: Request): string | undefined {
   const header = req.header("x-request-id");
   if (header) return header;
-  const local = (res0 => res0)(req as unknown as { id?: string });
+  const local = (req as unknown as { id?: string }).id;
   return typeof local === "string" ? local : undefined;
 }
 
@@ -222,7 +224,7 @@ export function createAnalyticsRouter(databaseUrl: string): express.Router {
   console.log(
     `[analytics-service] DB pool config: max=${poolConfig.max}, idleTimeoutMillis=${poolConfig.idleTimeoutMillis}, connectionTimeoutMillis=${poolConfig.connectionTimeoutMillis}`
   );
-  const db = new Pool({ connectionString: databaseUrl, ...poolConfig });
+  const db = pool ?? new Pool({ connectionString: databaseUrl, ...poolConfig });
   const cache = new AnalyticsCache(cacheTtlFromEnv());
 
   // Require a valid API key on all analytics routes.
@@ -411,10 +413,10 @@ export function createAnalyticsRouter(databaseUrl: string): express.Router {
  * Builds the analytics Express app with the shared error middleware registered
  * last so every error path returns the standardized error schema.
  */
-export function createAnalyticsApp(databaseUrl: string): express.Express {
+export function createAnalyticsApp(databaseUrl: string, pool?: Pool): express.Express {
   const app = express();
   app.use(express.json());
-  app.use(createAnalyticsRouter(databaseUrl));
+  app.use(createAnalyticsRouter(databaseUrl, pool));
   app.use((_req, res) => {
     res.status(404).json({ error: { code: "NOT_FOUND", message: "Not found" } });
   });

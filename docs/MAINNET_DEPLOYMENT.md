@@ -35,6 +35,9 @@ Keep the template and this list in sync when changing either.
       size gate (`cargo build --release` artifact under 100 KB — see
       [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) and
       `cargo audit` / `cargo deny`.
+- [ ] **Resource budgets measured for this exact WASM** and all below 80% of the
+      live network limits, following
+      [`docs/RESOURCE_BUDGETS.md`](RESOURCE_BUDGETS.md).
 - [ ] **Admin key(s) generated on hardware the deploying operator controls**,
       never reused from testnet or from any other project. See
       [Key generation](#1-key-generation) below.
@@ -317,6 +320,8 @@ docker compose up -d
 ```
 
 Notes for production:
+- Set `LOG_FORMAT=json` on each service and ship logs to an aggregator; see the
+  [logging guide](LOGGING.md).
 - The `build: !reset null` lines disable the base file's local build context
   so Compose only ever pulls the pinned image. If your Compose version does
   not support `!reset`, remove the `build:` keys from the base file or run

@@ -24,6 +24,20 @@ Responses for missing or invalid credentials:
 | No `Authorization` header / no bearer key | `401 Unauthorized` |
 | Key present but not in the allowlist | `403 Forbidden` |
 
+## Rate limiting
+
+Requests to `/analytics/*` are limited **per API key**, shared across all
+routes. Cached responses count towards the limit; rejected credentials do not.
+
+| Variable | Default | Description |
+|---|---|---|
+| `ANALYTICS_RATE_LIMIT_MAX` | `60` | Requests allowed per key per window |
+| `ANALYTICS_RATE_LIMIT_WINDOW_SECONDS` | `60` | Window length in seconds |
+
+Over-limit requests receive `429 Too Many Requests` with a `Retry-After` header
+(seconds) and `{ "error": { "code": "RATE_LIMITED", "message": "..." } }`.
+Counters are held in memory, so each replica enforces the limit independently.
+
 ## Endpoints
 
 - `GET /analytics/summary`

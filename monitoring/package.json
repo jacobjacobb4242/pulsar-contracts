@@ -10,15 +10,36 @@
   },
   "dependencies": {
     "@stellar/stellar-sdk": "12.3.0",
-    "node-fetch": "3.3.2"
+    "node-fetch": "3.3.2",
+    "pino": "^9.5.0"
   },
   "devDependencies": {
     "eslint": "^8.57.0",
     "@typescript-eslint/parser": "^7.18.0",
-    "@typescript-eslint/eslint-plugin": "^7.18.0"
+    "@typescript-eslint/eslint-plugin": "^7.18.0",
+    "c8": "^10.1.2"
   },
   "engines": {
     "node": ">=18.0.0"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "c8": {
+    "all": true,
+    "src": [
+      "src"
+    ],
+    "include": [
+      "src/**/*.js"
+    ],
+    "exclude": [
+      "**/*.test.*"
+    ],
+    "reporter": [
+      "text",
+      "lcov",
+      "json-summary"
+    ],
+    "check-coverage": true,
+    "lines": 70
+  }
 }

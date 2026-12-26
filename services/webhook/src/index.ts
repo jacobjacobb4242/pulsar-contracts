@@ -5,6 +5,9 @@ import { createRouter } from "./api";
 import { startListener } from "./listener";
 import { getEncryptionKey } from "./secrets";
 import { initStore } from "./store";
+import { installLogger } from "./logger";
+
+installLogger("webhook");
 
 const PORT = Number(process.env.PORT ?? 3001);
 const RPC_URL = process.env.RPC_URL ?? "https://soroban-testnet.stellar.org";

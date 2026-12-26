@@ -85,13 +85,7 @@ app.get("/health", (_req, res) => {
   res.status(200).json({ status: "ok" });
 });
 
-app.use(createAnalyticsRouter(DATABASE_URL));
-
-// 404 handler for unmatched routes
-app.use(notFoundHandler);
-
-// Shared error middleware must be registered last
-app.use(errorHandler);
+app.use(createAnalyticsApp(DATABASE_URL));
 
 app.listen(PORT, () => {
   console.log(`[analytics] Service listening on port ${PORT}`);
