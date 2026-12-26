@@ -3,7 +3,8 @@
  * Stellar contract client — thin wrapper around stellar-sdk contract invocation.
  * Reads CONTRACT_ID, STELLAR_NETWORK, STELLAR_RPC_URL from environment.
  */
-import { Contract, rpc, TransactionBuilder, Networks, Keypair, StrKey } from "@stellar/stellar-sdk";
+import { Contract, SorobanRpc as rpc, TransactionBuilder, Networks, Keypair, StrKey } from "@stellar/stellar-sdk";
+import { CircuitBreaker } from "./circuitBreaker.js";
 
 const CONTRACT_ID = process.env.CONTRACT_ID;
 const NETWORK = process.env.STELLAR_NETWORK || "testnet";
@@ -14,9 +15,42 @@ const RPC_TIMEOUT_MS = Number(process.env.SOROBAN_RPC_TIMEOUT_MS) || 30000;
 const NETWORK_PASSPHRASE =
   NETWORK === "mainnet" ? Networks.PUBLIC : Networks.TESTNET;
 
+/**
+ * Whether an RPC error means the network is unhealthy. A missing account (404)
+ * or a rejected request is an answer from a working RPC, so it must not trip
+ * the circuit.
+ */
+export function isRpcFailure(err) {
+  const status = err?.response?.status ?? err?.code;
+  if (status === 429) return true;
+  if (status >= 400 && status < 500) return false;
+  // JSON-RPC: invalid request, unknown method, invalid params.
+  return !(status >= -32602 && status <= -32600);
+}
+
+/** Shared by every RPC call in the process; its state is exposed on /health. */
+export const rpcCircuitBreaker = new CircuitBreaker({
+  name: "soroban-rpc",
+  failureThreshold: Number(process.env.RPC_CIRCUIT_FAILURE_THRESHOLD) || 5,
+  recoveryTimeoutMs: Number(process.env.RPC_CIRCUIT_RECOVERY_MS) || 30_000,
+  callTimeoutMs: Number(process.env.RPC_TIMEOUT_MS) || 10_000,
+  isFailure: isRpcFailure,
+});
+
 let _server;
+/** RPC server facade whose calls all go through the circuit breaker. */
 function server() {
-  if (!_server) _server = new rpc.Server(RPC_URL);
+  if (!_server) {
+    const target = new rpc.Server(RPC_URL);
+    const guarded = (method) => (...args) =>
+      rpcCircuitBreaker.execute(() => target[method](...args));
+    _server = {
+      getAccount: guarded("getAccount"),
+      simulateTransaction: guarded("simulateTransaction"),
+      sendTransaction: guarded("sendTransaction"),
+      getTransaction: guarded("getTransaction"),
+    };
+  }
   return _server;
 }
 

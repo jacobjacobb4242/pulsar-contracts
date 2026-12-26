@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 'use strict';
 
-const fs = require('fs');
-const path = require('path');
+import fs from 'node:fs';
+import path from 'node:path';
 
 /**
  * Audit log middleware for the off-chain API layer.
@@ -185,12 +185,13 @@ function auditLog(req, res, next) {
   next();
 }
 
-module.exports = auditLog;
-module.exports.auditLog = auditLog;
-module.exports.default = auditLog;
-module.exports.buildAuditEntry = buildAuditEntry;
-module.exports.extractCallerIp = extractCallerIp;
-module.exports.extractEndpoint = extractEndpoint;
-module.exports.extractWalletAddresses = extractWalletAddresses;
-module.exports.resolveAuditLogPath = resolveAuditLogPath;
-module.exports.AUDIT_LOG_PATH = AUDIT_LOG_PATH;
+export {
+  auditLog,
+  buildAuditEntry,
+  extractCallerIp,
+  extractEndpoint,
+  extractWalletAddresses,
+  resolveAuditLogPath,
+  AUDIT_LOG_PATH,
+};
+export default auditLog;

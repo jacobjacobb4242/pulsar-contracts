@@ -82,6 +82,15 @@
       "outputs": [{ "type": "PaymentRecord" }]
     },
     {
+      "name": "get_payment_receipt",
+      "doc": "Returns a PaymentReceipt. The caller must authenticate and be the payer, merchant, or an admin; otherwise returns Unauthorized (code 1).",
+      "inputs": [
+        { "name": "caller",   "type": "Address" },
+        { "name": "order_id", "type": "Bytes" }
+      ],
+      "outputs": [{ "type": "PaymentReceipt" }]
+    },
+    {
       "name": "get_merchant_payment_history",
       "doc": "Returns a page of payments for a merchant with optional filtering and cursor-based pagination.",
       "inputs": [
@@ -431,6 +440,19 @@
         { "name": "status",                "type": "PaymentStatus" },
         { "name": "paid_at",               "type": "u64" },
         { "name": "description",           "type": "String", "doc": "Max 256 bytes (MAX_DESCRIPTION_LEN). Exceeding it returns InvalidInput (code 50)." }
+      ]
+    },
+    "PaymentReceipt": {
+      "kind": "struct",
+      "fields": [
+        { "name": "order_id",         "type": "Bytes" },
+        { "name": "amount",           "type": "i128" },
+        { "name": "token",            "type": "Address" },
+        { "name": "merchant_address", "type": "Address" },
+        { "name": "merchant_name",    "type": "String" },
+        { "name": "payer",            "type": "Address" },
+        { "name": "status",           "type": "PaymentStatus" },
+        { "name": "paid_at",          "type": "u64" }
       ]
     },
     "RefundRecord": {

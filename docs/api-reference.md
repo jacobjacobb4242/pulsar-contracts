@@ -154,6 +154,23 @@ Returned by `get_payment_by_id` and inside `PaymentPage`.
 
 ---
 
+### `PaymentReceipt` (struct)
+
+Returned by `get_payment_receipt`.
+
+| Field              | Type            | Description |
+|---|---|---|
+| `order_id`         | `Bytes`         | |
+| `amount`           | `i128`          | Original payment amount |
+| `token`            | `Address`       | |
+| `merchant_address` | `Address`       | |
+| `merchant_name`    | `String`        | Registered display name |
+| `payer`            | `Address`       | |
+| `status`           | `PaymentStatus` | Status at time of query |
+| `paid_at`          | `u64`           | Unix timestamp of payment |
+
+---
+
 ### `RefundRecord` (struct)
 
 | Field           | Type           | Description |
@@ -509,6 +526,16 @@ Each `BatchPaymentResult`:
 Accessible by the payer, merchant, or admin.
 
 **Errors**: `Unauthorized`, `PaymentNotFound`
+
+---
+
+#### `get_payment_receipt(caller: Address, order_id: Bytes) → PaymentReceipt`
+
+Returns the on-chain data for a payment receipt (see
+[RECEIPT_FORMAT.md](RECEIPT_FORMAT.md)). `caller` must authenticate and be the
+payer, the merchant, or an admin.
+
+**Errors**: `Unauthorized`, `PaymentNotFound`, `MerchantNotFound`
 
 ---
 
@@ -1416,29 +1443,37 @@ an empty-state indicator rather than treating the response as an error.
 
 #### `GET /analytics/segments`
 
-Breaks payments down by a dimension.
+Groups customers into `low`, `medium` and `high` segments by total spend.
 
 **Query parameters**
 
-| Name        | Type     | Default   | Description |
+| Name            | Type     | Default      | Description |
 |---|---|---|---|
-| `merchant`  | `string` | —         | Merchant address filter |
-| `from`      | `number` | —         | Unix timestamp (seconds) |
-| `to`        | `number` | —         | Unix timestamp (seconds) |
-| `dimension` | `string` | `token`   | `token` \| `merchant` \| `status` |
+| `startDate`     | `string` | `2024-01-01` | Start date (`YYYY-MM-DD`), inclusive |
+| `endDate`       | `string` | today        | End date (`YYYY-MM-DD`), inclusive |
+| `lowThreshold`  | `number` | `100`        | Spend below this is `low` |
+| `highThreshold` | `number` | `1000`       | Spend at or above this is `high`; anything between is `medium` |
+
+A threshold that is omitted keeps its default, and the resulting pair must
+satisfy `lowThreshold < highThreshold`.
 
 **Response `200 OK`**
 
 ```json
 {
-  "dimension": "token",
   "segments": [
-    { "key": "C...", "payments": 80, "volume": "160000" }
+    {
+      "segment": "high",
+      "customer_count": 4,
+      "total_segment_spend": "160000",
+      "avg_payments_per_customer": "20"
+    }
   ]
 }
 ```
 
-**Errors**: `400` invalid `dimension`.
+**Errors**: `400` (`INVALID_THRESHOLD`) if a threshold is not a non-negative
+number, or `lowThreshold >= highThreshold`.
 
 ---
 

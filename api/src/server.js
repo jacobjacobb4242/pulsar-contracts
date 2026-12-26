@@ -8,9 +8,7 @@ import merchantsRouter from "./routes/merchants.js";
 import paymentsRouter from "./routes/payments.js";
 import healthRouter from "./routes/health.js";
 
-export function buildCorsOptions(env = process.env) {
-  const nodeEnv = env.NODE_ENV || "development";
-  const isProduction = nodeEnv === "production";
+export { buildCorsOptions, createApp } from "./app.js";
 
   if (!isProduction) {
     // Development: allow all origins.

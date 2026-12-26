@@ -98,6 +98,7 @@ export function errorMiddleware(err, req, res, _next) {
   }
 
   if (err && err.status) {
+    if (err.retryAfter) res.set("Retry-After", String(err.retryAfter));
     const code = err.code || "BadRequest";
     return res
       .status(err.status)

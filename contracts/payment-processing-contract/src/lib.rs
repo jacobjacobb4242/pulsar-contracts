@@ -21,6 +21,8 @@ mod types;
 #[cfg(test)]
 mod repro_tests;
 #[cfg(test)]
+mod payment_receipt_tests;
+#[cfg(test)]
 mod prop_tests;
 #[cfg(test)]
 mod payer_payment_history_tests;

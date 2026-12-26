@@ -11,6 +11,23 @@ npm install
 npm run dev
 ```
 
+## Environment Variables
+
+Set these in `frontend/.env`. Vite inlines them into the public bundle, so never
+put secrets in a `VITE_*` variable.
+
+| Variable | Description | Type | Example | Required |
+| --- | --- | --- | --- | --- |
+| `VITE_CONTRACT_ID` | Deployed payment contract ID | Contract address (`C...`, 56 characters) | `CA...` | Yes |
+| `VITE_NETWORK_PASSPHRASE` | Passphrase of the Stellar network | String | `Test SDF Network ; September 2015` | No (defaults to testnet) |
+| `VITE_RPC_URL` | Soroban RPC endpoint | URL | `https://soroban-testnet.stellar.org` | No (defaults to the example) |
+| `VITE_STELLAR_NETWORK` | Network used for Freighter signing | `TESTNET`, `MAINNET` or `FUTURENET` | `TESTNET` | No (defaults to `TESTNET`) |
+| `VITE_API_BASE_URL` | Base URL of the Pulsar REST API | URL | `https://api.example.com` | No (defaults to same origin) |
+
+`npm run dev` and `npm run build` fail if a required variable is unset or still
+has its placeholder value. When adding a variable, update this table and
+`.env.example`; CI checks them with `node scripts/check-frontend-env-docs.mjs`.
+
 ## Component catalogue (Storybook)
 
 ```bash

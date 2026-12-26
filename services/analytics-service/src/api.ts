@@ -178,6 +178,40 @@ export function requireApiKey(validKeys: Set<string>) {
   };
 }
 
+/** Parses a positive integer from an env var, falling back to `fallback` when unset or invalid. */
+function intFromEnv(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+const DEFAULT_LOW_THRESHOLD = 100;
+const DEFAULT_HIGH_THRESHOLD = 1000;
+
+function parseThreshold(value: unknown, name: string, fallback: number): number {
+  if (value === undefined) return fallback;
+  const parsed = typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    throw new ApiError(400, "INVALID_THRESHOLD", `${name} must be a non-negative number`);
+  }
+  return parsed;
+}
+
+/** Reads the spend thresholds for `/analytics/segments`, applying defaults. */
+function parseSegmentThresholds(query: Request["query"]): { low: number; high: number } {
+  const low = parseThreshold(query.lowThreshold, "lowThreshold", DEFAULT_LOW_THRESHOLD);
+  const high = parseThreshold(query.highThreshold, "highThreshold", DEFAULT_HIGH_THRESHOLD);
+  if (low >= high) {
+    throw new ApiError(
+      400,
+      "INVALID_THRESHOLD",
+      `lowThreshold (${low}) must be less than highThreshold (${high})`
+    );
+  }
+  return { low, high };
+}
+
 export function createAnalyticsRouter(databaseUrl: string): express.Router {
   const router = express.Router();
   const poolConfig = {
@@ -194,28 +228,27 @@ export function createAnalyticsRouter(databaseUrl: string): express.Router {
   // Require a valid API key on all analytics routes.
   router.use("/analytics", requireApiKey(loadApiKeys()));
 
-  router.get("/analytics/summary", async (req, res) => {
-    try {
-      const result = await cache.getOrCompute(cacheKeyFor(req), async () => {
-        const { rows: paymentRows } = await db.query(
-          "SELECT COUNT(*)::int AS payment_count, COALESCE(SUM(amount), 0)::numeric AS total_volume, COALESCE(AVG(amount), 0)::numeric AS avg_transaction_value FROM payments"
-        );
-        const { rows: refundRows } = await db.query(
-          "SELECT COUNT(*)::int AS refund_count, COALESCE(SUM(amount), 0)::numeric AS refund_volume FROM refunds"
-        );
-        const { rows: topMerchants } = await db.query(
-          `SELECT merchant_id, COALESCE(SUM(amount), 0)::numeric AS volume
-             FROM payments
-            GROUP BY merchant_id
-            ORDER BY volume DESC
-            LIMIT 10`
-        );
+  router.get("/analytics/summary", asyncHandler(async (req, res) => {
+    const result = await cache.getOrCompute(cacheKeyFor(req), async () => {
+      const { rows: paymentRows } = await db.query(
+        "SELECT COUNT(*)::int AS payment_count, COALESCE(SUM(amount), 0)::numeric AS total_volume, COALESCE(AVG(amount), 0)::numeric AS avg_transaction_value FROM payments"
+      );
+      const { rows: refundRows } = await db.query(
+        "SELECT COUNT(*)::int AS refund_count, COALESCE(SUM(amount), 0)::numeric AS refund_volume FROM refunds"
+      );
+      const { rows: topMerchants } = await db.query(
+        `SELECT merchant_id, COALESCE(SUM(amount), 0)::numeric AS volume
+           FROM payments
+          GROUP BY merchant_id
+          ORDER BY volume DESC
+          LIMIT 10`
+      );
 
-        const payments = paymentRows[0];
-        const refunds = refundRows[0];
-        const refundRate = payments.payment_count === 0
-          ? 0
-          : Number(refunds.refund_count) / Number(payments.payment_count);
+      const payments = paymentRows[0];
+      const refunds = refundRows[0];
+      const refundRate = payments.payment_count === 0
+        ? 0
+        : Number(refunds.refund_count) / Number(payments.payment_count);
 
       return {
         payment_count: payments.payment_count,
@@ -265,6 +298,7 @@ export function createAnalyticsRouter(databaseUrl: string): express.Router {
     const { startDate, endDate } = req.query;
     const start = startDate ? String(startDate) : "2024-01-01";
     const end = endDate ? String(endDate) : defaultEnd();
+    const { low, high } = parseSegmentThresholds(req.query);
     const result = await cache.getOrCompute(cacheKeyFor(req), async () => {
       const { rows } = await db.query(
         `WITH customer_totals AS (
@@ -276,8 +310,8 @@ export function createAnalyticsRouter(databaseUrl: string): express.Router {
             GROUP BY customer_id
          )
          SELECT CASE
-                  WHEN total_spend < 100 THEN 'low'
-                  WHEN total_spend < 1000 THEN 'medium'
+                  WHEN total_spend < $3::numeric THEN 'low'
+                  WHEN total_spend < $4::numeric THEN 'medium'
                   ELSE 'high'
                 END AS segment,
                 COUNT(*)::int AS customer_count,
@@ -286,7 +320,7 @@ export function createAnalyticsRouter(databaseUrl: string): express.Router {
            FROM customer_totals
           GROUP BY segment
           ORDER BY segment`,
-        [start, end]
+        [start, end, low, high]
       );
       return { segments: rows };
     });
