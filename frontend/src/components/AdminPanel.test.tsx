@@ -5,6 +5,8 @@ import '@testing-library/jest-dom';
 import axe from 'axe-core';
 import AdminPanel from './AdminPanel';
 
+expect.extend(toHaveNoViolations);
+
 // Mock useAdminAuth hook
 jest.mock('../hooks/useAdminAuth', () => ({
   useAdminAuth: () => ({
