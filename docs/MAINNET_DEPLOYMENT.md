@@ -15,6 +15,19 @@ contract.
 Work through this list before touching mainnet. Do not skip items because
 "it worked on testnet."
 
+This list is the reference; live status is tracked in a pinned issue:
+
+1. A maintainer opens an issue from the **Mainnet deployment checklist**
+   template, assigns an owner to each item, and pins it. The
+   `mainnet-checklist` label must exist in the repository.
+2. Owners tick items as they finish. Close the issue as completed once all are
+   ticked.
+3. Run `gh workflow run mainnet-gate.yml` and deploy only if it passes. Any
+   future automated mainnet deploy job must call this workflow and depend on it
+   through `needs`.
+
+Keep the template and this list in sync when changing either.
+
 - [ ] **Security audit / review completed.** See
       [`docs/security-audit.md`](security-audit.md) for the project's audit
       status; do not deploy unaudited changes straight to mainnet.
@@ -22,6 +35,9 @@ Work through this list before touching mainnet. Do not skip items because
       size gate (`cargo build --release` artifact under 100 KB — see
       [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) and
       `cargo audit` / `cargo deny`.
+- [ ] **Resource budgets measured for this exact WASM** and all below 80% of the
+      live network limits, following
+      [`docs/RESOURCE_BUDGETS.md`](RESOURCE_BUDGETS.md).
 - [ ] **Admin key(s) generated on hardware the deploying operator controls**,
       never reused from testnet or from any other project. See
       [Key generation](#1-key-generation) below.
@@ -304,6 +320,8 @@ docker compose up -d
 ```
 
 Notes for production:
+- Set `LOG_FORMAT=json` on each service and ship logs to an aggregator; see the
+  [logging guide](LOGGING.md).
 - The `build: !reset null` lines disable the base file's local build context
   so Compose only ever pulls the pinned image. If your Compose version does
   not support `!reset`, remove the `build:` keys from the base file or run
@@ -316,51 +334,72 @@ Notes for production:
 - To roll back, change `RELEASE_TAG` to the previous release and re-run
   `docker compose pull && docker compose up -d`.
 
-## Stellar fee-bump retry strategy
+### Admin API IP allowlist (`ADMIN_ALLOWED_IPS`)
 
-Soroban transactions can fail with `tx_insufficient_fee` when the network is
-congested and the fee offered is below what validators are currently
-accepting. The off-chain API (`contractClient.js`) handles this automatically:
-when a submission fails with `tx_insufficient_fee`, it resubmits the
-transaction with a doubled fee, up to a configurable maximum number of
-attempts (default: 3 retries, i.e. fees of `1x`, `2x`, `4x`, and `8x` the base
-fee). Any other error is surfaced immediately without retrying.
+The admin API endpoints (`/admin/dlq`, merchant deactivation, analytics) are
+protected by an IP allowlist middleware. By default the middleware is
+**allow-all in development** and **deny-all in production** unless
+`ADMIN_ALLOWED_IPS` is configured — so a production deployment that does not
+set this variable will reject every admin request with HTTP `403 Forbidden`.
 
-Configure the strategy with these environment variables:
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `STELLAR_BASE_FEE` | `100` (stroops) | Base fee per operation used for the initial submission. |
-| `STELLAR_MAX_FEE_MULTIPLIER` | `8` | Upper bound on the fee multiplier. Retries stop once the next doubled fee would exceed `STELLAR_BASE_FEE * STELLAR_MAX_FEE_MULTIPLIER`, even if retry attempts remain. |
-
-Add them to the `.env` file next to your compose files, for example:
+Set `ADMIN_ALLOWED_IPS` to a comma-separated list of IP addresses and/or CIDR
+ranges that are permitted to reach the admin endpoints (for example your
+office egress IPs, a VPN subnet, or a bastion host):
 
 ```bash
-STELLAR_BASE_FEE=100
-STELLAR_MAX_FEE_MULTIPLIER=8
+# .env — restrict admin endpoints to known management ranges
+ADMIN_ALLOWED_IPS=203.0.113.10,203.0.113.0/24,10.8.0.0/16
 ```
 
-Each retry is logged with the original fee and the bumped fee (in stroops),
-along with the attempt number, so fee-bump activity can be traced in the
-service logs and correlated with network congestion:
+Add the variable to the services that expose admin endpoints in your
+`docker-compose.override.yml`:
 
-```
-Fee bump retry 1/3: tx_insufficient_fee, bumping fee from 100 to 200 stroops
+```yaml
+services:
+  indexer:
+    environment:
+      ADMIN_ALLOWED_IPS: ${ADMIN_ALLOWED_IPS:?set ADMIN_ALLOWED_IPS in production}
 ```
 
-Operational notes for mainnet:
-- Keep `STELLAR_BASE_FEE` at or near the network minimum (100 stroops) so the
-  first attempt is cheap; the retry ladder handles congestion without
-  overpaying on every transaction.
-- Raise `STELLAR_MAX_FEE_MULTIPLIER` only if you observe retries exhausting
-  during sustained congestion. Each step doubles the fee, so a multiplier of
-  `8` caps the worst-case fee at 8x the base fee per operation.
-- Fee-bump retries are bounded and do not guarantee inclusion; if logs show
-  repeated exhaustion of the retry budget, investigate network conditions
-  rather than raising the multiplier indefinitely.
-- Monitor logs for fee-bump retries after deploying to mainnet — a sudden
-  increase is an early signal of network congestion or an under-priced base
-  fee.
+Notes:
+- Requests from any IP not matching the allowlist receive HTTP `403`.
+- Prefer routing admin traffic over a VPN and allowlisting only the VPN
+  subnet rather than individual public IPs.
+- Leave `ADMIN_ALLOWED_IPS` unset only in local development, where the
+  middleware defaults to allow-all. In production, always set it explicitly
+  (the `${VAR:?}` syntax above makes Compose fail fast if it is missing).
+- If you terminate TLS at a reverse proxy, ensure the proxy forwards the
+  original client IP (e.g. `X-Forwarded-For`) so the allowlist can evaluate
+  the real caller address.
+
+## Access logs (API and analytics services)
+
+The `api` and `analytics-service` services use
+[`morgan`](https://github.com/expressjs/morgan) as HTTP request-logging
+middleware. No extra configuration is required to enable it, but the format
+depends on `NODE_ENV`:
+
+| `NODE_ENV` | Morgan format | Output |
+| --- | --- | --- |
+| `production` | `combined` (Apache-style: remote address, timestamp, method, URL, status, response size, referrer, user agent) | stdout |
+| anything else (e.g. `development`) | `dev` (concise, colourised status/method/response-time line) | stdout |
+
+- **Output goes to stdout**, not to a file. The container runtime (Docker,
+  Kubernetes, systemd, etc.) captures stdout and forwards it to your log
+  aggregator, so `docker compose logs -f api` / `docker compose logs -f
+  analytics-service` shows the same stream that ships to your log pipeline.
+  Do not add file-based log rotation for these services; configure retention
+  in the aggregator instead.
+- **Set `NODE_ENV=production`** in the production override so the full
+  `combined` format is emitted. Leaving it unset falls back to the terse
+  `dev` format, which omits the fields (remote address, user agent, referrer)
+  most useful for auditing.
+- **Secrets are redacted.** Request URLs are logged with sensitive query
+  parameters (e.g. `token`, `access_token`, `api_key`, `secret`,
+  `signature`) replaced by `[REDACTED]`, and `Authorization` / `Cookie`
+  headers are never included in the log line. Do not add custom log
+  middleware that echoes raw headers or request bodies, and never log
+  environment variables or webhook signing secrets.
 
 ## See also
 

@@ -54,6 +54,24 @@ pub fn validate_admin_address(env: &Env, admin: &Address) -> Result<(), PaymentE
     Ok(())
 }
 
+/// Validate that `token` is not the zero address (SC-075).
+///
+/// Every Soroban address (`G...` account or `C...` contract) serialises to XDR
+/// as non-zero type tags followed by a 32-byte key, so only those trailing 32
+/// bytes are inspected. Calling a token client on such an address would trap in
+/// the host instead of returning a typed error.
+///
+/// # Errors
+/// Returns [`PaymentError::InvalidInput`] if the key is all-zero bytes.
+pub fn validate_token_address(env: &Env, token: &Address) -> Result<(), PaymentError> {
+    let xdr = token.clone().to_xdr(env);
+    let key = xdr.slice(xdr.len().saturating_sub(32)..);
+    if key.iter().all(|b| b == 0) {
+        return Err(PaymentError::InvalidInput);
+    }
+    Ok(())
+}
+
 /// Require that `caller` is the registered merchant at `merchant_address`.
 pub fn require_merchant(
     env: &Env,

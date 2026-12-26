@@ -5,7 +5,9 @@ This guide provides instructions for setting up a development environment and wo
 ## Table of Contents
 
 - [Quick Start](#quick-start)
+- [System Architecture](#system-architecture)
 - [Development Setup](#development-setup)
+- [Apple Silicon (arm64)](#apple-silicon-arm64)
 - [Building](#building)
 - [Testing](#testing)
 - [Local Network](#local-network)
@@ -46,6 +48,20 @@ stellar contract deploy \
 export CONTRACT_ID="<returned_contract_id>"
 bash scripts/seed.sh config/local.toml
 ```
+
+## System Architecture
+
+Pulsar is a distributed payment processing system. For a comprehensive overview of all services, their roles, and interactions, see [ARCHITECTURE.md](ARCHITECTURE.md).
+
+**Key services**:
+
+- **Smart Contract** (Soroban/WASM) — Payment logic, merchant management, refunds
+- **REST API** (Node.js) — HTTP interface for order creation and payment submission
+- **Event Indexer** (Node.js) — Streams contract events into PostgreSQL
+- **Analytics Service** (optional) — Real-time payment analytics and reporting
+- **Frontend** (React) — Merchant dashboard and payment UI
+
+New contributors should read [ARCHITECTURE.md](ARCHITECTURE.md) to understand how these components interact.
 
 ## Development Setup
 
@@ -99,6 +115,38 @@ rustc --version
 cargo --version
 stellar --version
 docker --version
+```
+
+## Apple Silicon (arm64)
+
+M-series Macs build the contract natively. Rosetta 2, cross-compilation flags
+and custom linker settings are not required, and there is no GPU-accelerated
+build step.
+
+```bash
+xcode-select --install     # provides the linker; skip if already installed
+bash scripts/setup.sh      # run from a native arm64 terminal
+
+uname -m                   # arm64
+rustc -vV | grep host      # host: aarch64-apple-darwin
+```
+
+### Troubleshooting
+
+| Symptom | Cause and fix |
+| --- | --- |
+| `linker 'cc' not found` or `xcrun: error: invalid active developer path` | Command Line Tools are missing. Run `xcode-select --install`. |
+| `ld: symbol(s) not found for architecture arm64`, or `host: x86_64-apple-darwin` | Rust was installed from a Rosetta shell. Run `rustup set default-host aarch64-apple-darwin && rustup toolchain install stable && rustup default stable`, then `cargo clean`. |
+| `can't find crate for 'core'` when building WASM | The active toolchain lacks the target. Run `rustup target add wasm32-unknown-unknown`. If it persists, check that `which cargo` is `~/.cargo/bin/cargo`, not a Homebrew Rust. |
+| `uname -m` prints `x86_64` | The terminal is running under Rosetta. Disable **Open using Rosetta** in its Get Info window. |
+
+### CI on macOS
+
+`macos-latest` is an arm64 runner. The `macos-arm64` CI job is opt-in, to save
+runner minutes:
+
+```bash
+gh workflow run ci.yml -f run_macos=true
 ```
 
 ## Building
@@ -155,6 +203,79 @@ cargo install cargo-tarpaulin
 
 # Generate coverage report
 cargo tarpaulin --out Html --output-dir coverage
+```
+
+### Mutation Testing
+
+Code coverage alone does not measure test quality — a test suite can have
+high line coverage while still passing when logic is broken. Mutation testing
+(`cargo-mutants`) deliberately introduces small faults ("mutants") into the
+source code and checks whether the tests catch them.
+
+#### Install cargo-mutants
+
+```bash
+cargo install cargo-mutants
+```
+
+#### Run Mutation Tests Locally
+
+```bash
+cd contracts/payment-processing-contract
+cargo mutants
+```
+
+Useful options:
+
+```bash
+# Run only mutants in a specific file
+cargo mutants --file src/payment.rs
+
+# Limit to a subset of tests (faster iteration)
+cargo mutants -- --test-threads=4
+
+# List mutants without running them
+cargo mutants --list
+
+# Write results to a directory for inspection
+cargo mutants --output mutants.out
+```
+
+#### Reading the Results
+
+`cargo-mutants` prints a summary at the end of the run:
+
+- **Mutation score** — the percentage of mutants that were *caught* (i.e. the
+  test suite failed when the mutant was applied). A higher score means stronger
+  tests; aim to keep it high and never let it regress.
+- **Caught mutants** — the tests failed as expected, so the logic is covered.
+- **Surviving mutants** — the tests still passed even though the code was
+  mutated. These indicate gaps in the test suite and should be addressed by
+  adding or strengthening tests.
+- **Unviable mutants** — the mutant failed to compile; these are ignored in the
+  score.
+- **Timeout mutants** — the mutant caused the tests to hang; these count as
+  caught.
+
+Each surviving mutant is reported with its file, line, and the exact mutation
+applied (e.g. `replace < with <=`), making it easy to locate the untested
+branch.
+
+#### Weekly CI Job
+
+Mutation testing is too slow to run on every push, so it runs in a **weekly
+scheduled CI job** (see `.github/workflows/mutation-testing.yml`). The job:
+
+- Installs `cargo-mutants` as part of the CI toolchain
+- Runs `cargo mutants` against `contracts/payment-processing-contract`
+- Publishes the mutation score and the list of surviving mutants as a workflow
+  artifact (`mutants-report`) and in the job summary
+
+You can also trigger it manually from the GitHub Actions tab (**Run workflow**)
+or via the CLI:
+
+```bash
+gh workflow run mutation-testing.yml
 ```
 
 ### Load Testing (Concurrent Payments)

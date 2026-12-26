@@ -9,6 +9,11 @@ on:
     - cron: '0 6 * * 1'  # Weekly on Monday at 06:00 UTC
     - cron: '0 3 * * *'  # Nightly at 03:00 UTC — fuzz run (T-023)
   workflow_dispatch:
+    inputs:
+      run_macos:
+        description: Also build and test on macOS (Apple Silicon)
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -39,7 +44,31 @@ env:
 # partial lockfile change still gets a warm cache.
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Artifact retention policy (DO-041)
+# ---------------------------------------------------------------------------
+# WASM and coverage artifacts:
+#   - PR, branch and scheduled builds: 7 days
+#   - Tagged (release) builds:         90 days
+# Trivy scan reports keep 30 days. artifact-cleanup.yml runs weekly and deletes
+# WASM/coverage artifacts past these limits, including ones uploaded under the
+# old 30-day setting. Keep the numbers in both files in sync.
+# ---------------------------------------------------------------------------
+
 jobs:
+  # DO-042: opt-in Apple Silicon build (macos-latest is arm64).
+  macos-arm64:
+    name: Build & test (macOS arm64)
+    if: github.event_name == 'workflow_dispatch' && inputs.run_macos
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - run: cargo test --locked
+      - run: cargo build -p payment-processing-contract --target wasm32-unknown-unknown --release --locked
+
   test:
     name: Test (${{ matrix.toolchain }})
     runs-on: ubuntu-latest
@@ -116,6 +145,11 @@ jobs:
         run: cargo test --all-features --locked
         working-directory: contracts/payment-processing-contract
 
+      # BE-056: run the multisig-payment-service test suite so the new tests
+      # are enforced in CI.
+      - name: Run multisig-payment-service tests
+        run: cargo test -p multisig-payment-service --locked
+
   # DO-031: Run the Node.js / TypeScript package test suites. This job runs in
   # parallel with the Rust `test` job (no `needs` dependency) and fails if any
   # package's test suite fails (no continue-on-error).
@@ -183,7 +217,7 @@ jobs:
             ${{ matrix.package }}/coverage/
             ${{ matrix.package }}/lcov.info
           if-no-files-found: ignore
-          retention-days: 30
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/') && 90 || 7 }}
 
   # T-011: Property-based tests — run as a separate CI job so failures are
   # surfaced independently of the main unit-test suite.
@@ -404,7 +438,7 @@ jobs:
         with:
           name: payment-processing-contract.wasm
           path: target/wasm32-unknown-unknown/release/payment_processing_contract.wasm
-          retention-days: 30
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/') && 90 || 7 }}
 
   release:
     name: Release WASM
@@ -486,7 +520,7 @@ jobs:
         with:
           name: coverage-report
           path: contracts/payment-processing-contract/lcov.info
-          retention-days: 30
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/') && 90 || 7 }}
 
       - name: Check minimum line coverage (enforced)
         run: |
@@ -924,6 +958,16 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@v4
 
+  # DOC-026: Every version bump must ship a migration guide. Derive the
+  # current version from the contract Cargo.toml and the previous version from
+  # the CHANGELOG, then fail if docs/migrations/v<prev>-to-v<current>.md is
+  # missing. See docs/migrations/TEMPLATE.md for the required structure.
+  migration-guide-check:
+    name: Migration Guide Exists for Version Bump
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
   # DO-036: Label pull requests by size (small/medium/large/xl) based on the
   # number of changed lines and post a warning comment when a PR exceeds 400
   # changed+added lines. Runs only on pull_request events.
@@ -970,6 +1014,35 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Verify migration guide for current version
+        run: |
+          set -euo pipefail
+          CURRENT=$(grep -E '^version' contracts/payment-processing-contract/Cargo.toml \
+            | head -1 | sed -E 's/.*"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/')
+          if [ -z "$CURRENT" ]; then
+            echo "::error::Could not determine current version from contracts/payment-processing-contract/Cargo.toml."
+            exit 1
+          fi
+          echo "Current version: $CURRENT"
+
+          # Collect version headings from CHANGELOG.md (e.g. "## [0.2.0] - 2025-01-01").
+          VERSIONS=$(grep -E '^## \[?[0-9]+\.[0-9]+\.[0-9]+\]?' CHANGELOG.md \
+            | sed -E 's/^## \[?([0-9]+\.[0-9]+\.[0-9]+)\].*/\1/' | head -2 || true)
+          PREV=$(echo "$VERSIONS" | sed -n '2p')
+
+          if [ -z "$PREV" ]; then
+            echo "Only one version found in CHANGELOG.md — no prior release to migrate from; skipping."
+            exit 0
+          fi
+          echo "Previous version: $PREV"
+
+          GUIDE="docs/migrations/v${PREV}-to-v${CURRENT}.md"
+          if [ ! -f "$GUIDE" ]; then
+            echo "::error::Missing migration guide $GUIDE for version bump v${PREV} -> v${CURRENT}. Create it from docs/migrations/TEMPLATE.md (see issue DOC-026)."
+            exit 1
+          fi
+          echo "Migration guide present: $GUIDE"
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -1109,3 +1182,199 @@ jobs:
         # Fetch the latest RustSec advisory DB from GitHub so the next
         # on-demand audit run uses current data.
         run: cargo audit --deny warnings --update
+
+  # T-039: Weekly mutation testing with cargo-mutants. Line coverage alone does
+  # not measure test quality — a surviving mutant means a test passed even
+  # though the logic was broken. Runs on the weekly Monday schedule and on
+  # manual dispatch only, so it never blocks normal PR runs.
+  mutation-tests:
+    name: Mutation Tests (cargo-mutants)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '0 6 * * 1')
+
+  # MISC-058: Weekly npm dependency audit for all Node.js packages. Runs on the
+  # weekly schedule (see `on.schedule`) and on demand. Fails the job on any
+  # high or critical vulnerability and files a GitHub issue with the audit
+  # report so the security contact is notified. See SECURITY.md for the
+  # documented schedule.
+  npm-audit:
+    name: npm Audit (${{ matrix.package }})
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+      issues: write  # required to file the audit report issue on failure
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - frontend
+          - dashboard
+          - api
+          - indexer
+          - monitoring
+          - sdk
+          - services/analytics-service
+          - services/webhook
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Run npm audit
+        id: audit
+        working-directory: ${{ matrix.package }}
+        run: |
+          set -uo pipefail
+          REPORT="${{ runner.temp }}/npm-audit-${{ strategy.job-index }}.txt"
+          if npm audit --audit-level=high > "$REPORT" 2>&1; then
+            echo "status=pass" >> "$GITHUB_OUTPUT"
+            echo "No high or critical vulnerabilities found in ${{ matrix.package }}."
+          else
+            echo "status=fail" >> "$GITHUB_OUTPUT"
+            echo "::error::npm audit found high or critical vulnerabilities in ${{ matrix.package }}."
+            cat "$REPORT"
+          fi
+          echo "report=$REPORT" >> "$GITHUB_OUTPUT"
+
+      - name: Write audit summary
+        if: always()
+        run: |
+          echo "## npm Audit — ${{ matrix.package }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Field | Value |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|-------|-------|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Package | \`${{ matrix.package }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Status | ${{ steps.audit.outputs.status }} |" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload audit report as artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-audit-${{ strategy.job-index }}
+          path: ${{ steps.audit.outputs.report }}
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: File GitHub issue with audit report
+        if: steps.audit.outputs.status == 'fail'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          REPORT="${{ steps.audit.outputs.report }}"
+          TITLE="npm audit: high/critical vulnerabilities in ${{ matrix.package }}"
+          BODY=$(printf 'The scheduled npm audit found high or critical vulnerabilities in `%s`.\n\n```\n%s\n```\n\nRun `npm audit --audit-level=high` in `%s` and remediate before the next release.\n' \
+            "${{ matrix.package }}" "$(cat "$REPORT")" "${{ matrix.package }}")
+          gh issue create --title "$TITLE" --body "$BODY" --label security || \
+            echo "::warning::Could not file GitHub issue; see the uploaded npm-audit artifact for the report."
+
+  # DOC-025: docs/contract-abi.json documents the contract's public ABI. Fail
+  # CI if the committed file has drifted from what `stellar contract inspect`
+  # generates from the current contract, so integrators never rely on a stale
+  # ABI (mirrors the sdk-errors-sync job).
+  contract-abi-sync:
+    name: Contract ABI JSON in sync with contract
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install Stellar CLI
+        run: |
+          curl -sSL https://github.com/stellar/stellar-cli/releases/latest/download/stellar-cli-x86_64-unknown-linux-gnu.tar.gz \
+            | tar -xz -C /usr/local/bin stellar
+          stellar --version
+
+      - name: Build contract WASM
+        run: cargo build --target wasm32-unknown-unknown --release --locked
+        working-directory: contracts/payment-processing-contract
+
+      - name: Regenerate docs/contract-abi.json
+        run: |
+          stellar contract inspect \
+            --wasm target/wasm32-unknown-unknown/release/payment_processing_contract.wasm \
+            --output json > docs/contract-abi.json
+
+      - name: Fail if generated output differs from committed file
+        run: |
+          if ! git diff --exit-code -- docs/contract-abi.json; then
+            echo "::error::docs/contract-abi.json is out of sync with the contract ABI. Regenerate it with 'stellar contract inspect --wasm target/wasm32-unknown-unknown/release/payment_processing_contract.wasm --output json > docs/contract-abi.json' and commit the result."
+            exit 1
+          fi
+
+      - name: Get rustc version
+        id: rustc-version
+        run: echo "version=$(rustc --version | tr ' ' '-')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-mutants-${{ steps.rustc-version.outputs.version }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-mutants-${{ steps.rustc-version.outputs.version }}-
+            ${{ runner.os }}-cargo-mutants-
+
+      - name: Install cargo-mutants
+        run: cargo install cargo-mutants --locked
+
+      - name: Run mutation tests
+        # Non-blocking: a low mutation score is reported, not enforced, so this
+        # job never fails the weekly run. See docs/testing.md for local usage.
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          cargo mutants --all-features --locked --output mutants.out 2>&1 | tee mutants.log
+        working-directory: contracts/payment-processing-contract
+
+      - name: Report mutation score and surviving mutants
+        if: always()
+        run: |
+          OUT=contracts/payment-processing-contract/mutants.out
+          echo "## Mutation Testing Report (cargo-mutants)" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Field | Value |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|-------|-------|" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$OUT/mutants.json" ]; then
+            TOTAL=$(jq '. | length' "$OUT/mutants.json")
+            CAUGHT=$(jq '[.[] | select(.summary == "CaughtMutant")] | length' "$OUT/mutants.json")
+            MISSED=$(jq '[.[] | select(.summary == "MissedMutant")] | length' "$OUT/mutants.json")
+            TIMEOUT=$(jq '[.[] | select(.summary == "Timeout")] | length' "$OUT/mutants.json")
+            UNVIABLE=$(jq '[.[] | select(.summary == "Unviable")] | length' "$OUT/mutants.json")
+            SCORE=$(awk "BEGIN { if ($TOTAL > 0) printf \"%.1f\", ($CAUGHT / $TOTAL) * 100; else print \"0.0\" }")
+            echo "| Total mutants | ${TOTAL} |" >> "$GITHUB_STEP_SUMMARY"
+            echo "| Caught | ${CAUGHT} |" >> "$GITHUB_STEP_SUMMARY"
+            echo "| Missed (surviving) | ${MISSED} |" >> "$GITHUB_STEP_SUMMARY"
+            echo "| Timeout | ${TIMEOUT} |" >> "$GITHUB_STEP_SUMMARY"
+            echo "| Unviable | ${UNVIABLE} |" >> "$GITHUB_STEP_SUMMARY"
+            echo "| Mutation score | ${SCORE}% |" >> "$GITHUB_STEP_SUMMARY"
+            echo "Mutation score: ${SCORE}% (${CAUGHT}/${TOTAL} caught, ${MISSED} surviving)"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "### Surviving mutants" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            jq -r '.[] | select(.summary == "MissedMutant") | "\(.scenario.file) \(.scenario.function // "") — \(.scenario.description // "")"' "$OUT/mutants.json" >> "$GITHUB_STEP_SUMMARY" || true
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "| Status | ⚠️ mutants.json not found — see mutants.log artifact |" >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::cargo-mutants did not produce mutants.json; inspect the mutants-output artifact."
+          fi
+
+      - name: Upload mutation testing output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutants-output
+          path: |
+            contracts/payment-processing-contract/mutants.out/
+            contracts/payment-processing-contract/mutants.log
+          if-no-files-found: ignore
+          retention-days: 30

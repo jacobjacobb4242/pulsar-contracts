@@ -253,3 +253,19 @@ docker compose logs -f monitoring
   time-series store (e.g. Prometheus + Grafana, InfluxDB).
 - **SSE streaming**: replace the `poll()` loop with an `EventSource` listener
   on `GET /contract_events?contract_id=<id>&cursor=now` for lower latency.
+
+## PII logging policy (SEC-031)
+
+Contract events carry payer addresses. By default the monitor **does not**
+write Stellar addresses (`G...`, `C...`, `M...` strkeys) to stdout/stderr or
+alert payloads: each address is replaced with a stable fingerprint
+(`addr:<first 12 hex chars of SHA-256>`) so log lines can still be correlated
+without exposing the account.
+
+| Variable  | Default | Effect |
+|-----------|---------|--------|
+| `LOG_PII` | `false` | Set to `true` only in local/dev environments to log raw addresses. |
+
+Never enable `LOG_PII` in environments whose logs are shipped to a shared
+logging system. Redaction lives in `src/redact.js` and is tested in
+`src/redact.test.js`.

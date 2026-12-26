@@ -42,6 +42,9 @@ pub enum PaymentError {
     DisputeUnauthorized = 37,
     /// Refund is not in Disputed state; cannot resolve.
     RefundNotDisputed = 38,
+    /// Returned by `initiate_refund` when the payment's status is already
+    /// `FullyRefunded` and therefore has no remaining refundable amount.
+    PaymentFullyRefunded = 39,
 
     // Multisig
     MultisigNotFound = 40,

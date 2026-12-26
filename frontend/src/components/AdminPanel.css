@@ -111,6 +111,21 @@
   max-width: 420px;
   box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1),
     0 10px 10px -5px rgba(0, 0, 0, 0.04);
+  overflow: visible;
+}
+
+.admin-panel__modal:focus {
+  outline: none;
+}
+
+.admin-panel__modal button:focus-visible,
+.admin-panel__modal [href]:focus-visible,
+.admin-panel__modal input:focus-visible,
+.admin-panel__modal select:focus-visible,
+.admin-panel__modal textarea:focus-visible,
+.admin-panel__modal [tabindex]:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
 }
 
 .admin-panel__modal-title {
@@ -131,4 +146,96 @@
   display: flex;
   justify-content: flex-end;
   gap: 12px;
+}
+
+.admin-panel__tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid #e2e8f0;
+  margin-bottom: 24px;
+}
+
+.admin-panel__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: #475569;
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.admin-panel__tab:hover {
+  color: #0f172a;
+}
+
+.admin-panel__tab--active {
+  color: #0f172a;
+  border-bottom-color: #0f172a;
+}
+
+.admin-panel__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  background-color: #dc2626;
+  color: #ffffff;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.admin-panel__dlq-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.admin-panel__dlq-url {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-panel__dlq-empty {
+  padding: 24px 16px;
+  text-align: center;
+  color: #64748b;
+  font-size: 0.875rem;
+}
+
+.admin-panel__button--replay {
+  border-color: #2563eb;
+  background-color: #2563eb;
+  color: #ffffff;
+}
+
+.admin-panel__button--replay:hover {
+  background-color: #1d4ed8;
+  border-color: #1d4ed8;
+}
+
+.admin-panel__button--dismiss {
+  border-color: #dc2626;
+  background-color: #ffffff;
+  color: #dc2626;
+}
+
+.admin-panel__button--dismiss:hover {
+  background-color: #fee2e2;
+  border-color: #b91c1c;
+  color: #b91c1c;
 }

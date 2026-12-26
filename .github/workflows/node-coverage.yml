@@ -1,0 +1,77 @@
+name: Node.js Coverage
+
+# Separate from ci.yml so the README badge reflects Node.js coverage alone.
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # DO-031: Run the Node.js / TypeScript package test suites. Fails if any
+  # suite fails or its line coverage is below the 70% threshold configured in
+  # the package (package.json, or vite.config.ts for frontend).
+  node-tests:
+    name: Node Tests (${{ matrix.package }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - indexer
+          - monitoring
+          - services/webhook
+          - services/analytics-service
+          - sdk
+          - frontend
+          - api
+          - dashboard
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        working-directory: ${{ matrix.package }}
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            echo "::warning::No package-lock.json in ${{ matrix.package }}; falling back to npm install."
+            npm install
+          fi
+
+      - name: Run tests
+        working-directory: ${{ matrix.package }}
+        run: npm test
+
+      - name: Write coverage summary
+        if: always()
+        env:
+          PACKAGE: ${{ matrix.package }}
+          STATUS: ${{ job.status }}
+        run: node scripts/coverage-summary.js "$PACKAGE" "$STATUS" >> "$GITHUB_STEP_SUMMARY"
+
+      # Artifact names may not contain "/".
+      - name: Compute artifact name
+        id: artifact
+        if: always()
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: echo "name=node-coverage-${PACKAGE//\//-}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload coverage report as artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.artifact.outputs.name }}
+          path: ${{ matrix.package }}/coverage/
+          if-no-files-found: ignore
+          retention-days: 30

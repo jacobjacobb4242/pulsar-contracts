@@ -55,3 +55,43 @@ pg_restore --dbname=postgresql://user:password@localhost:5432/pulsar_recovery ./
 3. Restore the latest backup with `pg_restore`.
 4. If point-in-time recovery is required, replay WAL segments from the archive up to the desired timestamp.
 5. Validate the restored data using application smoke tests or direct queries.
+
+## Data Retention Policy
+
+The events table in the indexer database grows continuously as new contract events are recorded. To prevent unbounded storage growth and query performance degradation, a data retention policy is enforced.
+
+### Configuration
+
+The indexer uses the `EVENTS_RETENTION_DAYS` environment variable (default: 90 days) to control how long raw events are retained.
+
+**Example: 180-day retention**:
+
+```bash
+# In .env or as an environment variable
+EVENTS_RETENTION_DAYS=180
+```
+
+### Automatic Cleanup
+
+- The indexer runs a cleanup job once per day
+- Deletes events where `created_at < NOW() - EVENTS_RETENTION_DAYS`
+- Logs the number of rows deleted
+- Errors do not stop the indexer; they are logged and retried on the next cycle
+
+### Impact on Backups
+
+- **Backup size**: Smaller retention periods result in smaller backups (less storage, faster restore)
+- **Recovery window**: Only events within the retention window can be recovered from backups
+- **Archival**: For long-term event archival, export events to cold storage (S3, GCS) before the cleanup job deletes them
+
+### Storage Estimation
+
+Assuming ~1 KB per event and 1000 events per day:
+
+| Retention Period | Estimated Storage |
+|---|---|
+| 30 days | ~30 GB |
+| 90 days | ~90 GB |
+| 180 days | ~180 GB |
+
+Adjust `EVENTS_RETENTION_DAYS` based on your infrastructure capacity and analysis requirements.

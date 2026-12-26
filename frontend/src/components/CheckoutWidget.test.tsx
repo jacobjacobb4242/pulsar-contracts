@@ -212,6 +212,98 @@ describe('CheckoutWidget submitPayment', () => {
     );
   });
 
+  it('shows pending indicator while polling and transitions to success on SUCCESS', async () => {
+    const preparedTx = {
+      toXDR: jest.fn().mockReturnValue('prepared-xdr'),
+    };
+    mockPrepareTransaction.mockResolvedValue(preparedTx);
+    mockSendTransaction.mockResolvedValue({
+      status: 'PENDING',
+      hash: 'tx-hash-pending-success',
+    });
+
+    let resolveConfirmation: (value: any) => void = () => {};
+    const confirmationPromise = new Promise((resolve) => {
+      resolveConfirmation = resolve;
+    });
+    mockGetTransaction.mockReturnValue(confirmationPromise);
+
+    const onSuccess = jest.fn();
+    const onError = jest.fn();
+    render(
+      <CheckoutWidget {...defaultProps} onSuccess={onSuccess} onError={onError} />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /pay now/i }));
+
+    await waitFor(() => {
+      expect(mockGetTransaction).toHaveBeenCalled();
+    });
+
+    expect(
+      await screen.findByText(/waiting for network confirmation/i)
+    ).toBeInTheDocument();
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+
+    resolveConfirmation({
+      status: 'SUCCESS',
+      hash: 'tx-hash-pending-success',
+    });
+
+    await waitFor(() => {
+      expect(onSuccess).toHaveBeenCalledWith('tx-hash-pending-success');
+    });
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('shows pending indicator while polling and transitions to error on FAILED', async () => {
+    const preparedTx = {
+      toXDR: jest.fn().mockReturnValue('prepared-xdr'),
+    };
+    mockPrepareTransaction.mockResolvedValue(preparedTx);
+    mockSendTransaction.mockResolvedValue({
+      status: 'PENDING',
+      hash: 'tx-hash-pending-failure',
+    });
+
+    let resolveConfirmation: (value: any) => void = () => {};
+    const confirmationPromise = new Promise((resolve) => {
+      resolveConfirmation = resolve;
+    });
+    mockGetTransaction.mockReturnValue(confirmationPromise);
+
+    const onSuccess = jest.fn();
+    const onError = jest.fn();
+    render(
+      <CheckoutWidget {...defaultProps} onSuccess={onSuccess} onError={onError} />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /pay now/i }));
+
+    await waitFor(() => {
+      expect(mockGetTransaction).toHaveBeenCalled();
+    });
+
+    expect(
+      await screen.findByText(/waiting for network confirmation/i)
+    ).toBeInTheDocument();
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+
+    resolveConfirmation({
+      status: 'FAILED',
+      hash: 'tx-hash-pending-failure',
+    });
+
+    await waitFor(() => {
+      expect(onError).toHaveBeenCalled();
+    });
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
+
   it('calls onError when Freighter signing fails', async () => {
     const preparedTx = {
       toXDR: jest.fn().mockReturnValue('prepared-xdr'),

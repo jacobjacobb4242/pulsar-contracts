@@ -19,6 +19,35 @@ export const RPC_URL = import.meta.env.VITE_RPC_URL ?? "https://soroban-testnet.
 export const server = new rpc.Server(RPC_URL);
 export const contract = new Contract(CONTRACT_ID);
 
+export type TransactionStatus = "SUCCESS" | "FAILED" | "NOT_FOUND";
+
+export interface TransactionStatusResult {
+  status: TransactionStatus;
+  hash: string;
+  ledger?: number;
+  error?: string;
+}
+
+/**
+ * Poll the network for the status of a submitted transaction.
+ * Uses `server.getTransaction` from the shared rpc.Server instance.
+ */
+export async function getTransactionStatus(
+  hash: string
+): Promise<TransactionStatusResult> {
+  const result = await server.getTransaction(hash);
+  // @ts-expect-error status shape varies by SDK version
+  const status = (result?.status ?? "NOT_FOUND") as TransactionStatus;
+  return {
+    status,
+    hash,
+    // @ts-expect-error ledger shape varies by SDK version
+    ledger: result?.ledger,
+    // @ts-expect-error error shape varies by SDK version
+    error: result?.resultXdr ? undefined : result?.error,
+  };
+}
+
 export async function fetchPayerHistory(
   payer: string,
   cursor: string | null,

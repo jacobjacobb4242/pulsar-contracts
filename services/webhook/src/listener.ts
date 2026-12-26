@@ -74,7 +74,7 @@ export async function startListener(
   contractId: string,
   pollIntervalMs = 5_000,
   options: ListenerOptions = {}
-): Promise<void> {
+): Promise<{ stop(): void }> {
   const server = options.server ?? new rpc.Server(rpcUrl);
   const alert = options.onAlert ?? defaultAlert;
   let latestLedger = 0;
@@ -136,7 +136,12 @@ export async function startListener(
           (h) => !merchantAddress || h.merchantAddress === merchantAddress
         );
 
-        await deliverInBatches(hooks, payload, requestId);
+        const requestId = randomUUID();
+        for (const hook of hooks) {
+          deliver(hook.merchantAddress, hook.url, payload, requestId).catch((err) =>
+            console.error(`[listener] Delivery failed for ${hook.merchantAddress}:`, err),
+          );
+        }
       }
     } catch (err) {
       consecutiveFailures += 1;

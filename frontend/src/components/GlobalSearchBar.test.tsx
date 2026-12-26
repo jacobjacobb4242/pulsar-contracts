@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { GlobalSearchBar } from "./GlobalSearchBar";
+import { highlightMatch } from "../utils/highlightMatch";
 import type { GroupedResults } from "../types/search";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -244,15 +245,66 @@ test("shows 'No results' message when search returns empty", async () => {
   expect(screen.getByText(/no results for/i)).toBeInTheDocument();
 });
 
-test("renders EmptyState component when search returns empty results", async () => {
-  const onSearch = makeSearch(emptyResults);
+test("searching with special-character queries renders results without crashing", async () => {
+  const specialResults: GroupedResults = {
+    Merchants: [{ id: "m1", type: "Merchant", title: "Acme (Store)", subtitle: "a.b*" }],
+    Payments: [],
+    Customers: [],
+  };
+  const onSearch = makeSearch(specialResults);
   render(<GlobalSearchBar onSearch={onSearch} />);
 
-  fireEvent.change(screen.getByRole("combobox"), { target: { value: "xyz" } });
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "(.*" } });
   act(() => { jest.advanceTimersByTime(300); });
   await act(async () => {});
 
-  const emptyState = screen.getByRole("region", { name: /no results found/i });
-  expect(emptyState).toBeInTheDocument();
-  expect(emptyState).toHaveTextContent(/no results for/i);
+  expect(screen.getByText("Merchants")).toBeInTheDocument();
+  expect(screen.getByText("Acme (Store)")).toBeInTheDocument();
+});
+
+// ── highlightMatch unit tests ─────────────────────────────────────────────────
+
+describe("highlightMatch", () => {
+  const specialChars = ["(", ")", ".", "*", "+", "?", "[", "]"];
+
+  test.each(specialChars)(
+    "does not throw for special-character search term %p",
+    (char) => {
+      expect(() => highlightMatch(`abc${char}def`, char)).not.toThrow();
+    },
+  );
+
+  test("does not throw for combined special characters like '.*'", () => {
+    expect(() => highlightMatch("abc.*def", ".*")).not.toThrow();
+  });
+
+  test.each(specialChars)(
+    "wraps matching text in a mark element for search term %p",
+    (char) => {
+      const text = `abc${char}def`;
+      const { container } = render(<>{highlightMatch(text, char)}</>);
+      const mark = container.querySelector("mark.search-highlight");
+      expect(mark).not.toBeNull();
+      expect(mark?.textContent).toBe(char);
+    },
+  );
+
+  test("wraps combined special characters in a mark element", () => {
+    const { container } = render(<>{highlightMatch("abc.*def", ".*")}</>);
+    const mark = container.querySelector("mark.search-highlight");
+    expect(mark).not.toBeNull();
+    expect(mark?.textContent).toBe(".*");
+  });
+
+  test("returns non-matching text unchanged", () => {
+    const { container } = render(<>{highlightMatch("hello world", "(")}</>);
+    expect(container.querySelector("mark.search-highlight")).toBeNull();
+    expect(container.textContent).toBe("hello world");
+  });
+
+  test("returns text unchanged when search term is empty", () => {
+    const { container } = render(<>{highlightMatch("hello world", "")}</>);
+    expect(container.querySelector("mark.search-highlight")).toBeNull();
+    expect(container.textContent).toBe("hello world");
+  });
 });

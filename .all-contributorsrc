@@ -1,0 +1,153 @@
+{
+  "projectName": "project",
+  "projectOwner": "project-owner",
+  "repoType": "github",
+  "repoHost": "https://github.com",
+  "files": [
+    "README.md"
+  ],
+  "imageSize": 100,
+  "commit": false,
+  "commitConvention": "angular",
+  "contributorsPerLine": 7,
+  "linkToUsage": false,
+  "contributors": [
+    {
+      "login": "project-owner",
+      "name": "Project Owner",
+      "avatar_url": "https://avatars.githubusercontent.com/u/0?v=4",
+      "profile": "https://github.com/project-owner",
+      "contributions": [
+        "code",
+        "doc",
+        "maintenance",
+        "review"
+      ]
+    }
+  ],
+  "contributorsSortAlphabetically": false,
+  "badgeTemplate": "[![All Contributors](https://img.shields.io/badge/all_contributors-<%= contributors.length %>-orange.svg?style=flat-square)](#contributors)",
+  "skipCi": true,
+  "types": {
+    "a11y": {
+      "symbol": ":wheelchair:",
+      "description": "Accessibility"
+    },
+    "audio": {
+      "symbol": ":loud_sound:",
+      "description": "Audio"
+    },
+    "blog": {
+      "symbol": ":memo:",
+      "description": "Blogposts"
+    },
+    "bug": {
+      "symbol": ":bug:",
+      "description": "Bug reports"
+    },
+    "code": {
+      "symbol": ":computer:",
+      "description": "Code"
+    },
+    "content": {
+      "symbol": ":book:",
+      "description": "Content"
+    },
+    "design": {
+      "symbol": ":art:",
+      "description": "Design"
+    },
+    "doc": {
+      "symbol": ":book:",
+      "description": "Documentation"
+    },
+    "eventOrganizing": {
+      "symbol": ":calendar:",
+      "description": "Event Organizing"
+    },
+    "example": {
+      "symbol": ":clipboard:",
+      "description": "Examples"
+    },
+    "financial": {
+      "symbol": ":moneybag:",
+      "description": "Financial"
+    },
+    "fundingFinding": {
+      "symbol": ":mag:",
+      "description": "Funding Finding"
+    },
+    "ideas": {
+      "symbol": ":bulb:",
+      "description": "Ideas, Planning, & Feedback"
+    },
+    "infra": {
+      "symbol": ":wrench:",
+      "description": "Infrastructure (Hosting, Build-Tools, etc)"
+    },
+    "maintenance": {
+      "symbol": ":hammer:",
+      "description": "Maintenance"
+    },
+    "mentoring": {
+      "symbol": ":mortar_board:",
+      "description": "Mentoring"
+    },
+    "platform": {
+      "symbol": ":robot:",
+      "description": "Platform"
+    },
+    "plugin": {
+      "symbol": ":electric_plug:",
+      "description": "Plugin/Utility Libraries"
+    },
+    "projectManagement": {
+      "symbol": ":pushpin:",
+      "description": "Project Management"
+    },
+    "question": {
+      "symbol": ":question:",
+      "description": "Answering Questions"
+    },
+    "research": {
+      "symbol": ":microscope:",
+      "description": "Research"
+    },
+    "review": {
+      "symbol": ":eyes:",
+      "description": "Reviewed Pull Requests"
+    },
+    "security": {
+      "symbol": ":lock:",
+      "description": "Security"
+    },
+    "talk": {
+      "symbol": ":speech_balloon:",
+      "description": "Talks"
+    },
+    "test": {
+      "symbol": ":white_check_mark:",
+      "description": "Tests"
+    },
+    "tool": {
+      "symbol": ":wrench:",
+      "description": "Tools"
+    },
+    "translation": {
+      "symbol": ":globe_with_meridians:",
+      "description": "Translation"
+    },
+    "tutorial": {
+      "symbol": ":pencil:",
+      "description": "Tutorials"
+    },
+    "userTesting": {
+      "symbol": ":video_game:",
+      "description": "User Testing"
+    },
+    "video": {
+      "symbol": ":vhs:",
+      "description": "Videos"
+    }
+  }
+}

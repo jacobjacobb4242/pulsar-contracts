@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useAdminAuth } from "../hooks/useAdminAuth";
 import { useAuditLog } from "../hooks/useAuditLog";
 import { useContractCall } from "../hooks/useContractCall";
-import { Spinner, ErrorMessage, SuccessBanner } from "./ContractCallStatus";
+import { Spinner, LoadingButton, ErrorMessage, SuccessBanner } from "./ContractCallStatus";
 import { ErrorBoundary } from "./ErrorBoundary";
 
 interface GlobalStats {
@@ -16,6 +16,21 @@ interface Merchant {
   address: string;
   name: string;
   active: boolean;
+}
+
+interface DlqEntry {
+  id: string;
+  merchantUrl?: string;
+  payload?: { event?: string };
+  failedAt: string;
+  attempts: number;
+}
+
+interface DlqResponse {
+  depth: number;
+  threshold?: number;
+  thresholdExceeded?: boolean;
+  entries: DlqEntry[];
 }
 
 interface AdminPanelProps {
@@ -32,6 +47,12 @@ interface AdminPanelProps {
   deactivateMerchant: (address: string, caller: string) => Promise<string>;
   /** Async fn to trigger cleanup. Returns txHash. */
   triggerCleanup: (caller: string) => Promise<string>;
+  /** Optional async fn to fetch DLQ entries from the admin API. */
+  fetchDlq?: () => Promise<DlqResponse>;
+  /** Optional async fn to replay a single DLQ entry. */
+  replayDlqEntry?: (id: string) => Promise<void>;
+  /** Optional async fn to dismiss a single DLQ entry. */
+  dismissDlqEntry?: (id: string) => Promise<void>;
 }
 
 export function AdminPanel(props: AdminPanelProps) {
@@ -48,6 +69,9 @@ function AdminPanelContent({
   fetchMerchants,
   deactivateMerchant,
   triggerCleanup,
+  fetchDlq,
+  replayDlqEntry,
+  dismissDlqEntry,
 }: AdminPanelProps) {
   const auth = useAdminAuth(adminAddress);
   const { log, record } = useAuditLog();
@@ -55,11 +79,134 @@ function AdminPanelContent({
   const merchantsCall = useContractCall<Merchant[]>();
   const cleanupCall = useContractCall<null>();
   const deactivateCall = useContractCall<null>();
+  const dlqCall = useContractCall<DlqResponse>();
+  const dlqActionCall = useContractCall<null>();
 
   const [stats, setStats] = useState<GlobalStats | null>(null);
   const [merchants, setMerchants] = useState<Merchant[]>([]);
-  const [tab, setTab] = useState<"stats" | "merchants" | "log">("stats");
+  const [dlq, setDlq] = useState<DlqResponse | null>(null);
+  const [dlqDepth, setDlqDepth] = useState(0);
+  const [tab, setTab] = useState<"stats" | "merchants" | "dlq" | "log">("stats");
   const [pendingDeactivation, setPendingDeactivation] = useState<Merchant | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLElement | null>(null);
+
+  const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+
+  async function loadDlq() {
+    if (!fetchDlq) return;
+    await dlqCall.execute(async () => {
+      const data = await fetchDlq();
+      setDlq(data);
+      setDlqDepth(data.depth ?? data.entries.length);
+      record("fetch_dlq", auth.address!);
+      return { result: data, txHash: "" };
+    });
+  }
+
+  useEffect(() => {
+    if (!auth.isAdmin || !fetchDlq) return;
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        const data = await fetchDlq();
+        if (!cancelled) {
+          setDlq(data);
+          setDlqDepth(data.depth ?? data.entries.length);
+        }
+      } catch {
+        // Polling failures are surfaced when the user opens the DLQ tab.
+      }
+    };
+    refresh();
+    const interval = setInterval(refresh, 30000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [auth.isAdmin, fetchDlq]);
+
+  async function handleReplayDlqEntry(id: string) {
+    if (!replayDlqEntry) return;
+    await dlqActionCall.execute(async () => {
+      await replayDlqEntry(id);
+      record("replay_dlq_entry", auth.address!, id);
+      return { result: null, txHash: "" };
+    });
+    await loadDlq();
+  }
+
+  async function handleDismissOldDlqEntries() {
+    if (!dismissDlqEntry || !dlq) return;
+    const cutoff = Date.now() - SEVEN_DAYS_MS;
+    const stale = dlq.entries.filter(e => new Date(e.failedAt).getTime() < cutoff);
+    if (stale.length === 0) return;
+    await dlqActionCall.execute(async () => {
+      for (const entry of stale) {
+        await dismissDlqEntry(entry.id);
+      }
+      record("dismiss_dlq_entries", auth.address!, `${stale.length} entries`);
+      return { result: null, txHash: "" };
+    });
+    await loadDlq();
+  }
+
+  useEffect(() => {
+    if (!pendingDeactivation) return;
+
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    // Remember the element that opened the dialog so focus can be restored.
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    triggerRef.current = previouslyFocused;
+
+    const getFocusable = (): HTMLElement[] => {
+      const selector =
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+      return Array.from(dialog.querySelectorAll<HTMLElement>(selector)).filter(
+        el => el.offsetParent !== null || el === document.activeElement
+      );
+    };
+
+    // Move focus to the first interactive element in the dialog.
+    const focusable = getFocusable();
+    (focusable[0] ?? dialog).focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Tab") return;
+      const items = getFocusable();
+      if (items.length === 0) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+
+      if (event.shiftKey) {
+        if (active === first || !dialog.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !dialog.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      const trigger = triggerRef.current;
+      if (trigger && typeof trigger.focus === "function") {
+        trigger.focus();
+      }
+      triggerRef.current = null;
+    };
+  }, [pendingDeactivation]);
 
   async function loadStats() {
     await statsCall.execute(async () => {
@@ -153,17 +300,25 @@ function AdminPanelContent({
 
       {/* Tabs */}
       <div className="flex gap-2 border-b border-[var(--color-border)]">
-        {(["stats", "merchants", "log"] as const).map(t => (
+        {(["stats", "merchants", "dlq", "log"] as const).map(t => (
           <button
             key={t}
             onClick={() => setTab(t)}
-            className={`pb-2 px-3 text-sm font-medium capitalize transition-colors ${
+            className={`pb-2 px-3 text-sm font-medium uppercase transition-colors flex items-center gap-1.5 ${
               tab === t
                 ? "border-b-2 border-[var(--color-primary)] text-[var(--color-primary)]"
                 : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
             }`}
           >
             {t}
+            {t === "dlq" && dlqDepth > 0 && (
+              <span
+                className="rounded-full bg-red-500 text-white text-[10px] leading-none px-1.5 py-0.5 tabular-nums"
+                aria-label={`${dlqDepth} dead-letter entries`}
+              >
+                {dlqDepth}
+              </span>
+            )}
           </button>
         ))}
       </div>
@@ -171,13 +326,14 @@ function AdminPanelContent({
       {/* Stats tab */}
       {tab === "stats" && (
         <div className="space-y-3">
-          <button
+          <LoadingButton
             onClick={loadStats}
-            disabled={statsCall.state.status === "loading"}
-            className="rounded-lg bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] disabled:opacity-50 text-white py-1.5 px-4 text-sm font-medium transition-colors flex items-center gap-2"
+            loading={statsCall.state.status === "loading"}
+            loadingLabel="Loading…"
+            className="rounded-lg bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-white py-1.5 px-4 text-sm font-medium transition-colors flex items-center gap-2"
           >
-            {statsCall.state.status === "loading" ? <Spinner label="Loading…" /> : "Refresh Stats"}
-          </button>
+            Refresh Stats
+          </LoadingButton>
           {statsCall.state.status === "error" && <ErrorMessage message={statsCall.state.message} />}
           {stats && (
             <dl className="grid grid-cols-3 gap-4">
@@ -194,13 +350,14 @@ function AdminPanelContent({
             </dl>
           )}
           <div className="pt-2">
-            <button
+            <LoadingButton
               onClick={handleCleanup}
-              disabled={cleanupCall.state.status === "loading"}
-              className="rounded-lg border border-[var(--color-border)] hover:bg-[var(--color-surface)] disabled:opacity-50 text-[var(--color-text)] py-1.5 px-4 text-sm transition-colors flex items-center gap-2"
+              loading={cleanupCall.state.status === "loading"}
+              loadingLabel="Running…"
+              className="rounded-lg border border-[var(--color-border)] hover:bg-[var(--color-surface)] text-[var(--color-text)] py-1.5 px-4 text-sm transition-colors flex items-center gap-2"
             >
-              {cleanupCall.state.status === "loading" ? <Spinner label="Running…" /> : "Trigger Cleanup"}
-            </button>
+              Trigger Cleanup
+            </LoadingButton>
             {cleanupCall.state.status === "success" && <SuccessBanner txHash={cleanupCall.state.txHash} />}
             {cleanupCall.state.status === "error" && <ErrorMessage message={cleanupCall.state.message} />}
           </div>
@@ -210,13 +367,14 @@ function AdminPanelContent({
       {/* Merchants tab */}
       {tab === "merchants" && (
         <div className="space-y-3">
-          <button
+          <LoadingButton
             onClick={loadMerchants}
-            disabled={merchantsCall.state.status === "loading"}
-            className="rounded-lg bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] disabled:opacity-50 text-white py-1.5 px-4 text-sm font-medium transition-colors flex items-center gap-2"
+            loading={merchantsCall.state.status === "loading"}
+            loadingLabel="Loading…"
+            className="rounded-lg bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-white py-1.5 px-4 text-sm font-medium transition-colors flex items-center gap-2"
           >
-            {merchantsCall.state.status === "loading" ? <Spinner label="Loading…" /> : "Load Merchants"}
-          </button>
+            Load Merchants
+          </LoadingButton>
           {merchantsCall.state.status === "error" && <ErrorMessage message={merchantsCall.state.message} />}
           {merchantsCall.state.status === "loading" && merchants.length === 0 && (
             <div className="space-y-2" aria-hidden="true">
@@ -269,30 +427,102 @@ function AdminPanelContent({
         </div>
       )}
 
+      {/* DLQ tab */}
+      {tab === "dlq" && (
+        <div className="space-y-3">
+          <div className="flex items-center gap-3">
+            <button
+              onClick={loadDlq}
+              disabled={!fetchDlq || dlqCall.state.status === "loading"}
+              className="rounded-lg bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] disabled:opacity-50 text-white py-1.5 px-4 text-sm font-medium transition-colors flex items-center gap-2"
+            >
+              {dlqCall.state.status === "loading" ? <Spinner label="Loading…" /> : "Refresh DLQ"}
+            </button>
+            <button
+              onClick={handleDismissOldDlqEntries}
+              disabled={!dismissDlqEntry || !dlq || dlqActionCall.state.status === "loading"}
+              className="rounded-lg border border-[var(--color-border)] hover:bg-[var(--color-surface)] disabled:opacity-50 text-[var(--color-text)] py-1.5 px-4 text-sm transition-colors"
+            >
+              Dismiss entries older than 7 days
+            </button>
+          </div>
+          {!fetchDlq && (
+            <p className="text-sm text-[var(--color-text-muted)]">DLQ API is not configured.</p>
+          )}
+          {dlqCall.state.status === "error" && <ErrorMessage message={dlqCall.state.message} />}
+          {dlqActionCall.state.status === "error" && <ErrorMessage message={dlqActionCall.state.message} />}
+          {dlqActionCall.state.status === "success" && <SuccessBanner txHash={dlqActionCall.state.txHash} />}
+          {dlq && dlq.entries.length === 0 && (
+            <p className="text-sm text-[var(--color-text-muted)]">No dead-letter entries.</p>
+          )}
+          {dlq && dlq.entries.length > 0 && (
+            <table className="w-full text-sm border-collapse">
+              <thead>
+                <tr className="text-left text-[var(--color-text-muted)] border-b border-[var(--color-border)]">
+                  <th className="py-2 pr-4">Entry ID</th>
+                  <th className="py-2 pr-4">Merchant URL</th>
+                  <th className="py-2 pr-4">Event Type</th>
+                  <th className="py-2 pr-4">Failed At</th>
+                  <th className="py-2 pr-4">Attempts</th>
+                  <th className="py-2">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {dlq.entries.map(entry => (
+                  <tr key={entry.id} className="border-b border-[var(--color-border)] text-[var(--color-text)]">
+                    <td className="py-2 pr-4 font-mono text-xs truncate max-w-[120px]">{entry.id}</td>
+                    <td className="py-2 pr-4 font-mono text-xs truncate max-w-[180px]">{entry.merchantUrl ?? "—"}</td>
+                    <td className="py-2 pr-4">{entry.payload?.event ?? "—"}</td>
+                    <td className="py-2 pr-4 text-xs tabular-nums">{new Date(entry.failedAt).toLocaleString()}</td>
+                    <td className="py-2 pr-4 tabular-nums">{entry.attempts}</td>
+                    <td className="py-2">
+                      <button
+                        onClick={() => handleReplayDlqEntry(entry.id)}
+                        disabled={!replayDlqEntry || dlqActionCall.state.status === "loading"}
+                        className="text-xs text-[var(--color-primary)] underline disabled:opacity-50"
+                      >
+                        Replay
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+
       {/* Deactivation confirmation modal */}
       {pendingDeactivation && (
-        <div className="admin-modal-overlay">
-          <div className="admin-modal" role="dialog" aria-modal="true" aria-labelledby="deactivate-modal-title">
-            <h2 id="deactivate-modal-title" className="admin-modal-title">
+        <div className="admin-panel__modal-overlay">
+          <div
+            ref={dialogRef}
+            className="admin-panel__modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="deactivate-modal-title"
+            tabIndex={-1}
+          >
+            <h2 id="deactivate-modal-title" className="admin-panel__modal-title">
               Deactivate {pendingDeactivation.name}? This cannot be undone from this UI.
             </h2>
-            <p className="admin-modal-warning">
+            <p className="admin-panel__modal-warning">
               ⚠️ This will immediately deactivate the merchant and cannot be reversed from this interface.
             </p>
-            <div className="admin-modal-actions">
+            <div className="admin-panel__modal-actions">
               <button
                 onClick={() => {
                   const address = pendingDeactivation.address;
                   setPendingDeactivation(null);
                   handleDeactivate(address);
                 }}
-                className="admin-modal-confirm"
+                className="admin-panel__modal-confirm"
               >
                 Confirm
               </button>
               <button
                 onClick={() => setPendingDeactivation(null)}
-                className="admin-modal-cancel"
+                className="admin-panel__modal-cancel"
               >
                 Cancel
               </button>

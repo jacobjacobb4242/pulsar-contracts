@@ -58,7 +58,9 @@ Types: `contracts/payment-processing-contract/src/types.rs`
    `subscription_charged` event.
 3. **Cancel** — `cancel_subscription(caller, subscription_id)`, callable only
    by the payer. Once cancelled, further `process_subscription_payment` calls
-   fail with `SubscriptionNotActive`.
+   fail with `SubscriptionNotActive`. See
+   [Cancellation race window](#cancellation-race-window) for the interaction
+   between cancellation and an in-flight scheduler charge.
 
 ## Scheduler Requirements
 
@@ -153,13 +155,51 @@ There is currently no reference scheduler implementation in this repository;
 the off-chain indexer service (`indexer/`) is a reasonable place to add one in
 a future iteration, but it is out of scope for this contract-level change.
 
+## Cancellation race window
+
+A race is possible when the off-chain scheduler submits
+`process_subscription_payment` at the same time the payer calls
+`cancel_subscription`. Soroban executes transactions sequentially, so the two
+calls can never interleave *within* a ledger; however, they can land in
+**consecutive ledgers** in either order:
+
+- **Cancel first, charge second** — the charge transaction is rejected with
+  `SubscriptionNotActive` because `cancel_subscription` has already flipped
+  the subscription's status to `Cancelled`. No funds move.
+- **Charge first, cancel second** — the charge is valid at the time it is
+  applied (the subscription was still `Active`), so the payer is charged for
+  that interval and the cancellation takes effect afterwards. This is the
+  unavoidable window: a charge that is already accepted cannot be undone by a
+  later cancellation.
+
+### Mitigation
+
+- **Status check on charge.** `process_subscription_payment` re-reads the
+  subscription state and rejects any subscription whose status is not
+  `Active` with `SubscriptionNotActive`. This guarantees that once a
+  cancellation is applied on-chain, no *subsequent* charge can succeed.
+- **`cancel_pending_charge` (optional).** A payer who wants to stop the next
+  charge before the interval elapses can call `cancel_pending_charge` (payer
+  authorization required) ahead of the next interval boundary. This marks the
+  pending charge as cancelled so the scheduler's next
+  `process_subscription_payment` call is rejected, closing the window for
+  charges that have not yet been submitted.
+- **Scheduler guidance.** The scheduler MUST treat `SubscriptionNotActive` as
+  a **terminal** outcome: stop scheduling the subscription, mark it cancelled
+  in its own state, and do not retry. It should also re-check the
+  subscription's status immediately before submitting a charge to shrink the
+  window as much as possible.
+
+The full analysis of this race and the chosen mitigation is recorded in
+[ADR-0007: Subscription Payment Model](adr/0007-subscription-payment-model.md).
+
 ## Events
 
-| Event                   | Payload                          | Emitted by |
-|-------------------------|-----------------------------------|------------|
-| `subscription_created`  | `subscription_id`                | `create_subscription` |
-| `subscription_cancelled`| `subscription_id`                | `cancel_subscription` |
-| `subscription_charged`  | `(subscription_id, amount)`      | `process_subscription_payment` |
+| Event                   | Payload                                                              | Emitted by |
+|-------------------------|----------------------------------------------------------------------|------------|
+| `subscription_created`  | `(subscription_id, payer, merchant, interval, amount, token)`        | `create_subscription` |
+| `subscription_cancelled`| `subscription_id`                                                    | `cancel_subscription` |
+| `subscription_charged`  | `(subscription_id, amount)`                                          | `process_subscription_payment` |
 
 ## Tests
 

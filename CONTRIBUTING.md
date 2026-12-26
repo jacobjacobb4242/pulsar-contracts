@@ -6,9 +6,11 @@ By participating in this project, you agree to abide by our [Code of Conduct](CO
 
 ## Getting Started
 
+New to Stellar or Soroban? See the [Glossary](docs/GLOSSARY.md) for the terms used in this project.
+
 1. Fork the repository and clone your fork.
 2. Install prerequisites (see README).
-3. Create a feature branch: `git checkout -b feat/your-feature`.
+3. Create a branch following the [branch naming convention](#branch-naming): `git checkout -b feat/123-short-description`.
 4. Make your changes, add tests, and ensure everything passes.
 5. Open a pull request against `main`.
 
@@ -147,8 +149,21 @@ contract (e.g. `contracts/payment-processing-contract`):
    add at least one success-path test and one failure-path test per new
    error variant. Reuse the `setup()`, `make_order()`, `admins()` helpers
    already defined near the top of `test.rs`.
-6. **`docs/contract-abi.json`** — add the new function's signature, inputs,
-   and outputs so off-chain consumers can discover it.
+6. **`docs/contract-abi.json`** — do **not** edit this file by hand. Regenerate
+   it from the compiled contract so off-chain consumers can discover the new
+   function:
+
+   ```bash
+   cd contracts/payment-processing-contract
+   cargo build --target wasm32-unknown-unknown --release
+   stellar contract inspect \
+     --wasm target/wasm32-unknown-unknown/release/payment_processing_contract.wasm \
+     --output json > ../../docs/contract-abi.json
+   ```
+
+   CI runs an ABI sync check that regenerates the ABI and fails the build if
+   the committed `docs/contract-abi.json` differs from the generated output,
+   so always commit the regenerated file alongside your contract change.
 7. **SDK regeneration** — if `sdk/` is generated from the ABI, re-run its
    generation script (see `sdk/README.md`) so TypeScript/JS clients pick up
    the new method.
@@ -182,8 +197,9 @@ Suppose we want admins to set a merchant's tier:
   ```
 - `test.rs`: add `test_set_merchant_tier_success` and
   `test_set_merchant_tier_unknown_merchant_fails`.
-- `docs/contract-abi.json`: add the `set_merchant_tier` entry with its
-  parameter types.
+- `docs/contract-abi.json`: regenerate it with `stellar contract inspect`
+  (see step 6 above) so the `set_merchant_tier` entry with its parameter
+  types is picked up automatically.
 - Regenerate the SDK client so `client.setMerchantTier(...)` exists.
 
 See the [README](README.md#contributing) for a link back to this guide.
@@ -306,6 +322,68 @@ git tag test
 git tag v1
 ```
 
+## Recognizing Contributors
+
+Pulsar uses the [all-contributors](https://allcontributors.org/) bot to
+acknowledge everyone who contributes, no matter how small the contribution.
+Contributors are listed in the [Contributors](README.md#contributors) section
+of the README, which is generated from the `.all-contributorsrc` configuration
+file at the repository root.
+
+### Adding a contributor via the bot
+
+Anyone can request recognition by commenting on a pull request or issue with
+the bot command:
+
+```
+@all-contributors please add @username for code, doc, test
+```
+
+The bot opens a pull request that updates `.all-contributorsrc` and regenerates
+the README table. A maintainer reviews and merges it.
+
+### Adding a contributor locally
+
+You can also update the list yourself with the
+[all-contributors CLI](https://allcontributors.org/docs/en/cli/overview):
+
+```bash
+# Add a contributor with one or more contribution types
+npx all-contributors-cli add <username> <type> [<type> ...]
+
+# Regenerate the README contributors table from .all-contributorsrc
+npx all-contributors-cli generate
+```
+
+Commit both the updated `.all-contributorsrc` and the regenerated `README.md`.
+
+### Contribution type codes
+
+Use one or more of the following codes when adding a contributor:
+
+| Code | Meaning |
+|---|---|
+| `code` | Code contributions |
+| `doc` | Documentation |
+| `test` | Tests |
+| `review` | Reviewing pull requests |
+| `maintenance` | Repository maintenance |
+| `design` | Design and UX |
+| `bug` | Bug reports and triage |
+| `ideas` | Ideas and feature proposals |
+| `infra` | Infrastructure and CI |
+| `tool` | Tooling |
+| `translation` | Translations |
+| `security` | Security work |
+| `question` | Answering questions |
+| `mentoring` | Mentoring contributors |
+| `talk` | Talks and presentations |
+| `blog` | Blog posts and articles |
+| `example` | Examples and tutorials |
+
+See the [all-contributors emoji key](https://allcontributors.org/docs/en/emoji-key)
+for the full list of supported types.
+
 ## Pull Request Guidelines
 
 - Keep PRs focused — one feature or fix per PR.
@@ -362,27 +440,40 @@ below, applying one or more labels and setting a priority.
 
 | Label | Usage |
 |---|---|
+| `needs-triage` | Added automatically to every new issue; removed once triaged. |
 | `bug` | A defect in the code or documentation. |
 | `enhancement` | A new feature or improvement. |
 | `security` | Security-related issue; treated with elevated priority. |
 | `documentation` | Docs improvements or corrections. |
 | `question` | User questions or usage help. |
 | `good first issue` | Well-scoped task suitable for new contributors. |
+| `help wanted` | Ready for anyone to pick up; see the campaign below. |
 | `wontfix` | Out of scope or intentionally not addressed. |
 | `duplicate` | Duplicate of an existing open issue. |
 
 **Triage process**
 
-1. A maintainer reads the issue and asks for clarifying information if needed.
-2. The issue is labelled and assigned a priority (`P0`–`P3`).
-3. For bugs, the maintainer attempts to reproduce the issue and records the result in a comment.
-4. The issue is added to the project board or milestone if it will be actively worked.
+1. The [issue triage workflow](.github/workflows/issue-triage.yml) labels the new issue `needs-triage`.
+2. A maintainer reads the issue and asks for clarifying information if needed.
+3. The maintainer applies the relevant labels, assigns a priority (`P0` critical to `P3` low), and removes `needs-triage`.
+4. For bugs, the maintainer attempts to reproduce the issue and records the result in a comment.
+5. The issue is added to the project board or milestone if it will be actively worked.
 
 **SLA for first response**
 
-- All new issues receive an initial acknowledgement within **24 hours** on weekdays.
-- Critical security issues are responded to within **4 hours**.
-- Non-critical issues aim for a response within **48 hours**.
+- Critical security issues: within **4 hours**.
+- Other critical (`P0`) issues: within **48 hours**.
+- All other issues: within **1 week**.
+
+Every Monday the workflow pings the repository owner on issues that have been
+`needs-triage` for more than 7 days.
+
+**`help wanted` campaign**
+
+The same weekly run adds `help wanted` to open, unassigned `good first issue`
+items that have been triaged. To feed the campaign, maintainers label small,
+well-scoped backlog issues `good first issue` during triage. Remove
+`help wanted` when someone is assigned.
 
 ## Security Vulnerabilities
 
@@ -422,3 +513,25 @@ any role change, suspected compromise, or offboarding event.
 ## License
 
 By contributing you agree that your contributions will be licensed under the [MIT License](LICENSE).
+
+## Branch Naming
+
+Every branch must reference the issue it implements so commits can be traced
+back to their requirement. A CI check (`.github/workflows/branch-name.yml`)
+rejects pull requests from non-conforming branches.
+
+| Prefix | Format | Example |
+|---|---|---|
+| Feature | `feat/<issue-number>-short-description` | `feat/473-payment-history-sorting` |
+| Bug fix | `fix/<issue-number>-short-description` | `fix/474-redact-payer-logs` |
+| Docs / refactor / test / perf / ci | `<type>/<issue-number>-short-description` | `docs/475-branch-naming` |
+| Chore (no issue required) | `chore/short-description` | `chore/bump-deps` |
+
+Rules: lowercase, words separated by hyphens, no spaces. `dependabot/*` and
+`release/vX.Y.Z` branches are exempt.
+
+### PR title format
+
+Use `<type>(<scope>): <summary> (#<issue>)`, e.g.
+`fix(monitoring): redact payer addresses in logs (#474)`. The PR body must
+contain `Closes #<issue>` for each issue it resolves.

@@ -775,10 +775,27 @@ pub fn push_merchant_subscription_id(env: &Env, merchant: &Address, subscription
 
 // ── Merchant stats ────────────────────────────────────────────────────────────
 
+/// Returns `true` when the merchant exists and is active.
+///
+/// SC-069 (soft-delete): `DataKey::MerchantStats(address)` is only TTL-bumped
+/// while the merchant is active. Once a merchant is deactivated, its stats
+/// entry is left to expire naturally after `TTL_LEDGERS` instead of being
+/// refreshed indefinitely. See `docs/adr/0007-merchant-stats-ttl.md`.
+pub fn merchant_is_active(env: &Env, merchant: &Address) -> bool {
+    match env
+        .storage()
+        .persistent()
+        .get::<DataKey, Merchant>(&DataKey::Merchant(merchant.clone()))
+    {
+        Some(m) => m.active,
+        None => false,
+    }
+}
+
 pub fn get_merchant_stats(env: &Env, merchant: &Address) -> MerchantStats {
     let key = DataKey::MerchantStats(merchant.clone());
     let result: Option<MerchantStats> = env.storage().persistent().get(&key);
-    if result.is_some() {
+    if result.is_some() && merchant_is_active(env, merchant) {
         env.storage()
             .persistent()
             .extend_ttl(&key, TTL_THRESHOLD, TTL_LEDGERS);
@@ -795,9 +812,23 @@ pub fn get_merchant_stats(env: &Env, merchant: &Address) -> MerchantStats {
 pub fn save_merchant_stats(env: &Env, stats: &MerchantStats) {
     let key = DataKey::MerchantStats(stats.merchant_address.clone());
     env.storage().persistent().set(&key, stats);
+    // SC-069: only refresh the TTL for active merchants so that stats for
+    // deactivated merchants expire naturally instead of growing unboundedly.
+    if merchant_is_active(env, &stats.merchant_address) {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_LEDGERS);
+    }
+}
+
+/// Hard-delete helper for `DataKey::MerchantStats(address)`.
+///
+/// Not used by the default soft-delete path (SC-069); provided for admin
+/// cleanup tooling or if a future ADR switches to hard-delete on deactivation.
+pub fn remove_merchant_stats(env: &Env, merchant: &Address) {
     env.storage()
         .persistent()
-        .extend_ttl(&key, TTL_THRESHOLD, TTL_LEDGERS);
+        .remove(&DataKey::MerchantStats(merchant.clone()));
 }
 
 // ── Emergency stop / pause flag (SEC-010) ─────────────────────────────────────

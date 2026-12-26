@@ -3,7 +3,9 @@
 > Scalable, secure, and decentralized smart contracts for Soroban Stellar.
 
 [![CI](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml/badge.svg)](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml)
+[![Node.js Coverage](https://github.com/queenannaE/pulsar-contracts/actions/workflows/node-coverage.yml/badge.svg)](https://github.com/queenannaE/pulsar-contracts/actions/workflows/node-coverage.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+=======
 
 Pulsar is a comprehensive payment-processing smart contract for the Stellar Soroban network. It provides merchant management, payment processing with signature verification, refunds, multi-signature payments, and paginated payment history queries — all on-chain.
 
@@ -23,6 +25,8 @@ coordinated disclosure, and the current [rewards and recognition policy](SECURIT
 | [Contract ABI (JSON)](docs/contract-abi.json) | Machine-readable ABI for tooling and code generation |
 | [Idempotency Guide](docs/IDEMPOTENCY_GUIDE.md) | Handling network retries and `PaymentAlreadyExists` safely |
 | [Subscription Guide](docs/SUBSCRIPTION_GUIDE.md) | Recurring-payment lifecycle and the off-chain scheduler requirements |
+| [Payer Guide](docs/PAYER_GUIDE.md) | User guide for the payer dashboard — connecting Freighter, viewing payment history, understanding statuses, and requesting refunds |
+| [Glossary](docs/GLOSSARY.md) | Definitions of Pulsar, Stellar and Soroban terms |
 | [Governance](docs/GOVERNANCE.md) | Process for proposing, reviewing, and approving contract parameter changes |
 | [Privacy & GDPR Considerations](docs/PRIVACY.md) | On-chain personal data, controller/processor roles, legal basis, data subject rights, and integrator recommendations |
 
@@ -31,6 +35,9 @@ coordinated disclosure, and the current [rewards and recognition policy](SECURIT
 ## Table of Contents
 
 - [Overview](#overview)
+- [Web Applications](#web-applications)
+  - [Feature Parity Matrix](#feature-parity-matrix)
+  - [Migration Strategy](#migration-strategy)
 - [Prerequisites](#prerequisites)
 - [Project Structure](#project-structure)
 - [Setup](#setup)
@@ -55,7 +62,9 @@ coordinated disclosure, and the current [rewards and recognition policy](SECURIT
 - [Security and Rewards](#security-and-rewards)
 - [Privacy & GDPR](#privacy--gdpr)
 - [Security](#security)
+- [CI Monitoring](#ci-monitoring)
 - [Contributing](#contributing)
+- [Contributors](#contributors)
 - [Code of Conduct](#code-of-conduct)
 - [License](#license)
 
@@ -93,6 +102,21 @@ Each on-chain operation that creates or updates contract storage consumes ledger
 | History queries | Cursor-based pagination with filtering and sorting |
 | Global stats | Admin-only aggregate payment and refund statistics |
 | Merchant stats | Per-merchant analytics with optional date filtering |
+
+---
+
+## System Architecture
+
+Pulsar is built as a distributed system with multiple services. See [ARCHITECTURE.md](docs/ARCHITECTURE.md) for a detailed diagram showing all services and their interactions.
+
+**Key components**:
+
+- **Smart Contract** — Soroban WASM on Stellar network, handles payment logic
+- **REST API** — Express.js service for order creation, payment submission, and health checks
+- **Event Indexer** — Node.js service that streams contract events into PostgreSQL
+- **Analytics Service** — Aggregates and reports on payment data
+- **Webhook Service** — Sends real-time notifications of payment events
+- **Frontend** — React-based merchant dashboard and payment UI
 
 ---
 
@@ -1068,6 +1092,40 @@ least 1 approving review and all CI checks passing. Direct pushes and
 force-pushes to `main` are disabled. See the
 [Branch Protection Rules](CONTRIBUTING.md#branch-protection-rules) section
 in CONTRIBUTING.md for the full list of required status checks.
+
+---
+
+## Contributors
+
+Thanks to everyone who has contributed to Pulsar! Contributions of all kinds are
+recognised — code, documentation, tests, design, bug reports, reviews, and more.
+
+<!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
+[![All Contributors](https://img.shields.io/badge/all_contributors-1-orange.svg?style=flat-square)](#contributors)
+<!-- ALL-CONTRIBUTORS-BADGE:END -->
+
+<!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
+<!-- prettier-ignore-start -->
+<!-- markdownlint-disable -->
+<table>
+  <tbody>
+    <tr>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/queenannaE"><img src="https://avatars.githubusercontent.com/u/9919?v=4?s=100" width="100px;" alt="queenannaE"/><br /><sub><b>queenannaE</b></sub></a><br /><a href="#maintenance-queenannaE" title="Maintenance">🚧</a> <a href="https://github.com/queenannaE/pulsar-contracts/commits?author=queenannaE" title="Code">💻</a> <a href="https://github.com/queenannaE/pulsar-contracts/commits?author=queenannaE" title="Documentation">📖</a></td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- markdownlint-restore -->
+<!-- prettier-ignore-end -->
+
+<!-- ALL-CONTRIBUTORS-LIST:END -->
+
+> **New here?** After your first merged contribution, comment
+> `@all-contributors please add @<your-username> for <contribution-type>` on your
+> pull request (or ask a maintainer to do so) and the bot will add you to the
+> table above. See
+> [Adding a contributor](CONTRIBUTING.md#adding-a-contributor) in
+> CONTRIBUTING.md for details.
 
 ---
 
