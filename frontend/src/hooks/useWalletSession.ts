@@ -19,6 +19,9 @@ interface FreighterApi {
 }
 
 const POLL_INTERVAL_MS = 60_000;
+const EXPIRY_WARNING_WINDOW_MS = 5 * 60_000;
+const EXPIRY_WARNING_MESSAGE =
+  'Your wallet session will expire soon. Reconnect to continue.';
 
 /**
  * Attempt to load the Freighter API. Returns `null` when the package is not
@@ -48,6 +51,10 @@ async function safeIsConnected(api: FreighterApi | null): Promise<boolean> {
 export interface UseWalletSessionResult {
   /** True when a previously-connected wallet is detected as disconnected. */
   disconnected: boolean;
+  /** True when the session is within 5 minutes of expiring. */
+  showExpiryWarning: boolean;
+  /** Warning message to display alongside the expiry warning. */
+  expiryWarningMessage: string;
   /** Attempt to reconnect; resolves to true on success. */
   reconnect: () => Promise<boolean>;
   /** Manually mark the session as disconnected (e.g. after a failed call). */
@@ -62,11 +69,49 @@ export interface UseWalletSessionResult {
  */
 export function useWalletSession(): UseWalletSessionResult {
   const [disconnected, setDisconnected] = useState(false);
+  const [showExpiryWarning, setShowExpiryWarning] = useState(false);
 
   const apiRef = useRef<FreighterApi | null>(null);
   const wasConnectedRef = useRef(false);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const mountedRef = useRef(true);
+  const expiryAtRef = useRef<number | null>(null);
+  const warningTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearWarningTimer = useCallback(() => {
+    if (warningTimerRef.current !== null) {
+      clearTimeout(warningTimerRef.current);
+      warningTimerRef.current = null;
+    }
+  }, []);
+
+  const clearExpiryWarning = useCallback(() => {
+    clearWarningTimer();
+    expiryAtRef.current = null;
+    if (mountedRef.current) setShowExpiryWarning(false);
+  }, [clearWarningTimer]);
+
+  /**
+   * Schedule the expiry warning based on the tracked expiry timestamp, and
+   * surface it immediately when the session is already within the warning
+   * window.
+   */
+  const scheduleExpiryWarning = useCallback(() => {
+    clearWarningTimer();
+    const expiryAt = expiryAtRef.current;
+    if (expiryAt === null) return;
+
+    const remaining = expiryAt - Date.now();
+    if (remaining <= EXPIRY_WARNING_WINDOW_MS) {
+      if (mountedRef.current) setShowExpiryWarning(true);
+      return;
+    }
+
+    warningTimerRef.current = setTimeout(() => {
+      if (!mountedRef.current) return;
+      setShowExpiryWarning(true);
+    }, remaining - EXPIRY_WARNING_WINDOW_MS);
+  }, [clearWarningTimer]);
 
   const clearPoll = useCallback(() => {
     if (pollTimerRef.current !== null) {
@@ -78,9 +123,10 @@ export function useWalletSession(): UseWalletSessionResult {
   const handleDisconnect = useCallback(() => {
     if (!mountedRef.current) return;
     wasConnectedRef.current = false;
+    clearExpiryWarning();
     setDisconnected(true);
     clearPoll();
-  }, [clearPoll]);
+  }, [clearExpiryWarning, clearPoll]);
 
   const startPolling = useCallback(() => {
     clearPoll();
@@ -92,9 +138,11 @@ export function useWalletSession(): UseWalletSessionResult {
         handleDisconnect();
       } else if (connected) {
         wasConnectedRef.current = true;
+        // Polling detected a live session; re-evaluate the expiry warning.
+        scheduleExpiryWarning();
       }
     }, POLL_INTERVAL_MS);
-  }, [clearPoll, handleDisconnect]);
+  }, [clearPoll, handleDisconnect, scheduleExpiryWarning]);
 
   const reconnect = useCallback(async (): Promise<boolean> => {
     const api = apiRef.current ?? loadFreighter();
@@ -122,15 +170,18 @@ export function useWalletSession(): UseWalletSessionResult {
     if (connected) {
       wasConnectedRef.current = true;
       setDisconnected(false);
+      // Reconnecting dismisses any pending expiry warning.
+      clearExpiryWarning();
       startPolling();
     } else {
       wasConnectedRef.current = false;
+      clearExpiryWarning();
       setDisconnected(true);
       clearPoll();
     }
 
     return connected;
-  }, [clearPoll, startPolling]);
+  }, [clearExpiryWarning, clearPoll, startPolling]);
 
   const markDisconnected = useCallback(() => {
     handleDisconnect();
@@ -154,6 +205,7 @@ export function useWalletSession(): UseWalletSessionResult {
         } else {
           wasConnectedRef.current = true;
           setDisconnected(false);
+          clearExpiryWarning();
           startPolling();
         }
       });
@@ -166,6 +218,7 @@ export function useWalletSession(): UseWalletSessionResult {
         } else {
           wasConnectedRef.current = true;
           setDisconnected(false);
+          clearExpiryWarning();
           startPolling();
         }
       };
@@ -197,6 +250,10 @@ export function useWalletSession(): UseWalletSessionResult {
       if (connected) {
         wasConnectedRef.current = true;
         setDisconnected(false);
+        // Track the session expiry timestamp (60 min default session) and
+        // schedule the 5-minute pre-expiry warning.
+        expiryAtRef.current = Date.now() + 60 * 60_000;
+        scheduleExpiryWarning();
         startPolling();
       } else {
         wasConnectedRef.current = false;
@@ -208,6 +265,7 @@ export function useWalletSession(): UseWalletSessionResult {
     return () => {
       mountedRef.current = false;
       clearPoll();
+      clearWarningTimer();
       cleanups.forEach((fn) => {
         try {
           fn();
@@ -216,9 +274,15 @@ export function useWalletSession(): UseWalletSessionResult {
         }
       });
     };
-  }, [clearPoll, handleDisconnect, startPolling]);
+  }, [clearPoll, clearWarningTimer, handleDisconnect, scheduleExpiryWarning, startPolling]);
 
-  return { disconnected, reconnect, markDisconnected };
+  return {
+    disconnected,
+    showExpiryWarning,
+    expiryWarningMessage: EXPIRY_WARNING_MESSAGE,
+    reconnect,
+    markDisconnected,
+  };
 }
 
 export default useWalletSession;

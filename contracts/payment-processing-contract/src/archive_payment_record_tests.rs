@@ -195,3 +195,66 @@ fn test_t006_archive_nonexistent_payment_not_found() {
         Err(Ok(PaymentError::PaymentNotFound)),
     );
 }
+
+// ── T-006-4: get_archived_payment returns archived record to authorized callers ─
+
+#[test]
+fn test_t006_get_archived_payment_authorized_callers() {
+    let (env, client) = setup();
+    let (admin, merchant, payer, _token) = setup_paid_order(&env, &client);
+
+    client.archive_payment_record(&admin_vec(&env, &admin), &b(&env, "ORDER_ARC_001"));
+
+    // Admin, merchant, and payer may all read the archived record
+    let by_admin = client.get_archived_payment(&admin, &b(&env, "ORDER_ARC_001"));
+    assert_eq!(by_admin.amount, 1_000);
+    assert_eq!(by_admin.order_id, b(&env, "ORDER_ARC_001"));
+
+    let by_merchant = client.get_archived_payment(&merchant, &b(&env, "ORDER_ARC_001"));
+    assert_eq!(by_merchant.amount, 1_000);
+
+    let by_payer = client.get_archived_payment(&payer, &b(&env, "ORDER_ARC_001"));
+    assert_eq!(by_payer.amount, 1_000);
+}
+
+// ── T-006-5: get_archived_payment rejects unauthorized callers ───────────────
+
+#[test]
+fn test_t006_get_archived_payment_unauthorized() {
+    let (env, client) = setup();
+    let (admin, _merchant, _payer, _token) = setup_paid_order(&env, &client);
+
+    client.archive_payment_record(&admin_vec(&env, &admin), &b(&env, "ORDER_ARC_001"));
+
+    let stranger = Address::generate(&env);
+    assert_eq!(
+        client.try_get_archived_payment(&stranger, &b(&env, "ORDER_ARC_001")),
+        Err(Ok(PaymentError::Unauthorized)),
+    );
+}
+
+// ── T-006-6: get_archived_payment on non-archived order → PaymentNotFound ────
+
+#[test]
+fn test_t006_get_archived_payment_not_found() {
+    let (env, client) = setup();
+    let (admin, merchant, payer, _token) = setup_paid_order(&env, &client);
+
+    // Payment exists but has not been archived yet
+    assert_eq!(
+        client.try_get_archived_payment(&payer, &b(&env, "ORDER_ARC_001")),
+        Err(Ok(PaymentError::PaymentNotFound)),
+    );
+
+    // Unknown order id also returns PaymentNotFound
+    assert_eq!(
+        client.try_get_archived_payment(&merchant, &b(&env, "DOES_NOT_EXIST")),
+        Err(Ok(PaymentError::PaymentNotFound)),
+    );
+
+    // Admin querying an unknown order id returns PaymentNotFound
+    assert_eq!(
+        client.try_get_archived_payment(&admin, &b(&env, "DOES_NOT_EXIST")),
+        Err(Ok(PaymentError::PaymentNotFound)),
+    );
+}

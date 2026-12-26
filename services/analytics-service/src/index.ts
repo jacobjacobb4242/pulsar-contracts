@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import express from "express";
+import morgan from "morgan";
 import { randomUUID } from "crypto";
 import { createAnalyticsRouter } from "./api";
 import {
@@ -49,6 +50,30 @@ function waitForDrain(timeoutMs: number): Promise<void> {
 }
 
 const app = express();
+
+const isProduction = process.env.NODE_ENV === "production";
+const logFormat = isProduction ? "combined" : "dev";
+
+// Redact credentials from logged URLs (e.g. ?token=..., ?access_token=...)
+function redactUrl(url: string): string {
+  return url.replace(
+    /([?&](?:token|access_token|refresh_token|id_token|api_key|apikey|secret|password)=)[^&#]*/gi,
+    "$1[REDACTED]"
+  );
+}
+
+morgan.token("redacted-url", (req) => redactUrl(req.originalUrl || req.url));
+morgan.token("redacted-auth", (req) => {
+  const auth = req.headers.authorization;
+  return auth ? "[REDACTED]" : "-";
+});
+
+const morganFormat = isProduction
+  ? ':remote-addr - :remote-user [:date[clf]] ":method :redacted-url HTTP/:http-version" :status :res[content-length] ":referrer" ":user-agent" auth=":redacted-auth"'
+  : ":method :redacted-url :status :response-time ms - :res[content-length] auth=:redacted-auth";
+
+app.use(morgan(morganFormat, { stream: process.stdout }));
+
 app.use(requestIdMiddleware);
 app.use(express.json());
 

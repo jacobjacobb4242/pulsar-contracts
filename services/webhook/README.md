@@ -6,7 +6,7 @@ Off-chain service that listens to Pulsar contract events and delivers HTTP POST 
 
 ```bash
 cd services/webhook
-cp .env.example .env    # fill in CONTRACT_ID
+cp .env.example .env    # fill in CONTRACT_ID and WEBHOOK_SECRET_ENCRYPTION_KEY
 npm install
 npm run dev             # development
 npm run build && npm start  # production
@@ -55,9 +55,7 @@ Response `202` (pending):
 }
 ```
 
-**Rate limit:** registration is limited to **10 registrations per merchant per hour**. Exceeding the limit returns `429 Too Many Requests`.
-
-**Single active URL:** each merchant has at most one active webhook URL. Re-registering overwrites the existing registration (restarting the challenge handshake with the new URL) rather than adding an additional target.
+The response also includes a `secret` for [verifying signatures](#signature-verification). Store it now; it is not shown again.
 
 The service then delivers a `POST` to the registered URL:
 
@@ -236,6 +234,54 @@ The `data` object only contains the fields explicitly allowlisted for each event
 | `multisig_executed` | `paymentId`, `amount`, `merchant` |
 
 > **Note:** Any other fields present on the raw Soroban event are stripped before delivery and are never forwarded to merchants. Unknown event types receive an empty `data` object (`{}`).
+
+---
+
+## Signature Verification
+
+Every delivery, including `webhook_test`, carries a signature header:
+
+```
+X-Pulsar-Signature: sha256=<hex>
+```
+
+`<hex>` is the lowercase HMAC-SHA256 of the **raw request body bytes**, keyed with the merchant's secret. Use the secret string as given (UTF-8 bytes); do not hex-decode it.
+
+To verify a delivery:
+
+1. Read the raw body before any JSON parsing.
+2. Compute `"sha256=" + hex(HMAC_SHA256(secret, rawBody))`.
+3. Compare it to the header in constant time, and reject the request if it is missing or different.
+
+```js
+const crypto = require("crypto");
+const express = require("express");
+const app = express();
+
+function verify(secret, rawBody, header = "") {
+  const expected = Buffer.from(
+    "sha256=" + crypto.createHmac("sha256", secret).update(rawBody).digest("hex"),
+  );
+  const received = Buffer.from(header);
+  return expected.length === received.length && crypto.timingSafeEqual(expected, received);
+}
+
+app.post("/pulsar-events", express.raw({ type: "application/json" }), (req, res) => {
+  if (!verify(process.env.PULSAR_WEBHOOK_SECRET, req.body, req.get("X-Pulsar-Signature"))) {
+    return res.sendStatus(401);
+  }
+  const event = JSON.parse(req.body);
+  res.sendStatus(200);
+});
+```
+
+Python and Go examples are in [`docs/WEBHOOK_SIGNATURE_VERIFICATION.md`](../../docs/WEBHOOK_SIGNATURE_VERIFICATION.md).
+
+### Secrets
+
+- `POST /webhooks` returns the merchant's `secret` once. It cannot be retrieved later; registering again issues a new one and invalidates the old.
+- Secrets are stored in PostgreSQL encrypted with AES-256-GCM under `WEBHOOK_SECRET_ENCRYPTION_KEY`. They are never held in the in-memory registration cache.
+- Registrations created before signing was added have no secret. Their deliveries go to the Dead Letter Queue instead of being sent unsigned, and can be replayed once the merchant registers again.
 
 ---
 

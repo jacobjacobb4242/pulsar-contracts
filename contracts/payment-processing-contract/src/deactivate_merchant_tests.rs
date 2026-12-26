@@ -15,7 +15,7 @@ use soroban_sdk::{testutils::Address as _, Address, Env, String, Vec};
 
 use crate::{
     error::PaymentError,
-    types::MerchantCategory,
+    types::{DataKey, MerchantCategory},
     PaymentContract, PaymentContractClient,
 };
 
@@ -213,6 +213,86 @@ fn test_misc035_self_deactivate_cancels_subscriptions() {
     assert_eq!(
         client.get_subscription(&sub_b).status,
         SubscriptionStatus::Cancelled
+    );
+}
+
+// ── SC-069: MerchantStats cleanup on deactivation ────────────────────────────
+
+/// SC-069 (soft-delete): once a merchant is deactivated, reading their
+/// `MerchantStats` must NOT bump the entry's TTL, so the stats can expire
+/// naturally. An active merchant's stats TTL is still extended on read.
+#[test]
+fn test_sc069_inactive_merchant_stats_ttl_not_extended() {
+    let (env, client) = setup();
+    let (_admin, active_merchant) = setup_merchant(&env, &client);
+    let inactive_merchant = Address::generate(&env);
+    client.register_merchant(
+        &inactive_merchant,
+        &s(&env, "Old Store"),
+        &s(&env, "A store"),
+        &s(&env, "old@example.com"),
+        &MerchantCategory::Retail,
+        &None,
+    );
+
+    // Record some stats for both merchants.
+    client.record_payment_stats(&active_merchant, &1000);
+    client.record_payment_stats(&inactive_merchant, &1000);
+
+    // Deactivate one merchant.
+    client.deactivate_merchant(&inactive_merchant, &None);
+    assert!(!client.get_merchant(&inactive_merchant).active);
+
+    // Active merchant: reading stats extends the TTL.
+    let active_key = DataKey::MerchantStats(active_merchant.clone());
+    let active_ttl_before = env.storage().persistent().get_ttl(&active_key);
+    client.get_merchant_stats(&active_merchant);
+    let active_ttl_after = env.storage().persistent().get_ttl(&active_key);
+    assert!(
+        active_ttl_after >= active_ttl_before,
+        "active merchant stats TTL should not shrink"
+    );
+
+    // Inactive merchant: reading stats must not extend the TTL.
+    let inactive_key = DataKey::MerchantStats(inactive_merchant.clone());
+    let inactive_ttl_before = env.storage().persistent().get_ttl(&inactive_key);
+    client.get_merchant_stats(&inactive_merchant);
+    let inactive_ttl_after = env.storage().persistent().get_ttl(&inactive_key);
+    assert_eq!(
+        inactive_ttl_after, inactive_ttl_before,
+        "inactive merchant stats TTL must not be extended"
+    );
+}
+
+/// SC-069: reactivating a merchant restores normal TTL extension behaviour
+/// for their `MerchantStats` entry.
+#[test]
+fn test_sc069_reactivated_merchant_stats_ttl_extended_again() {
+    let (env, client) = setup();
+    let (admin, merchant) = setup_merchant(&env, &client);
+
+    client.record_payment_stats(&merchant, &1000);
+    client.deactivate_merchant(&merchant, &Some(admin_vec(&env, &admin)));
+    assert!(!client.get_merchant(&merchant).active);
+
+    // While inactive, reading stats does not extend the TTL.
+    let key = DataKey::MerchantStats(merchant.clone());
+    let ttl_inactive_before = env.storage().persistent().get_ttl(&key);
+    client.get_merchant_stats(&merchant);
+    let ttl_inactive_after = env.storage().persistent().get_ttl(&key);
+    assert_eq!(ttl_inactive_after, ttl_inactive_before);
+
+    // Reactivate the merchant.
+    client.reactivate_merchant(&merchant, &Some(admin_vec(&env, &admin)));
+    assert!(client.get_merchant(&merchant).active);
+
+    // After reactivation, reading stats extends the TTL again.
+    let ttl_active_before = env.storage().persistent().get_ttl(&key);
+    client.get_merchant_stats(&merchant);
+    let ttl_active_after = env.storage().persistent().get_ttl(&key);
+    assert!(
+        ttl_active_after >= ttl_active_before,
+        "reactivated merchant stats TTL should be extended again"
     );
 }
 

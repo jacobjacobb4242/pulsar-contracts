@@ -32,8 +32,11 @@ Responses for missing or invalid credentials:
 - `GET /analytics/trends?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD`
   - Returns day-over-day payment volume and count for the given date range.
 
-- `GET /analytics/segments?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD`
+- `GET /analytics/segments?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD&lowThreshold=100&highThreshold=1000`
   - Returns customer segmentation by total spend and payment count.
+  - `lowThreshold` (default `100`) and `highThreshold` (default `1000`) set the
+    segment boundaries: low < `lowThreshold` <= medium < `highThreshold` <= high.
+    Returns 400 unless `lowThreshold < highThreshold`.
 
 - `GET /analytics/custom-report?metric=payment_count|refund_rate|payments|refunds&merchant_id=...&startDate=...&endDate=...`
   - Generates a custom report for payments or refunds.

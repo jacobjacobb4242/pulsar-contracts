@@ -9,7 +9,7 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import { useContractCall } from "../hooks/useContractCall";
-import { Spinner, ErrorMessage, SuccessBanner } from "./ContractCallStatus";
+import { LoadingButton, ErrorMessage, SuccessBanner } from "./ContractCallStatus";
 import { server, contract } from "../contract";
 
 /** Supported Stellar networks for Freighter signing. */
@@ -204,23 +204,14 @@ export function CheckoutWidget({
               <p className="text-xs text-[var(--color-text-muted)] truncate">
                 {t("checkout.connected")}: <span className="font-mono">{walletAddress}</span>
               </p>
-              <button
+              <LoadingButton
                 onClick={() => setConfirmOpen(true)}
-                disabled={state.status === "loading"}
-                className="w-full rounded-lg bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] disabled:opacity-50 text-white py-2 px-4 text-sm font-medium transition-colors flex items-center justify-center gap-2"
+                loading={state.status === "loading"}
+                loadingLabel={t("checkout.submitting")}
+                className="w-full rounded-lg bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-white py-2 px-4 text-sm font-medium transition-colors flex items-center justify-center gap-2"
               >
-                {state.status === "loading" ? (
-                  <Spinner
-                    label={
-                      pendingTxHash
-                        ? "Waiting for network confirmation..."
-                        : t("checkout.submitting")
-                    }
-                  />
-                ) : (
-                  t("checkout.payNow")
-                )}
-              </button>
+                {t("checkout.payNow")}
+              </LoadingButton>
             </div>
           )}
         </>

@@ -55,6 +55,19 @@ describe('analytics API authentication', () => {
     }
   });
 
+  it('returns 404 with MerchantNotFound for an unknown merchant_id on custom-report', async () => {
+    const res = await request(app)
+      .get('/analytics/custom-report?merchant_id=UNKNOWN')
+      .set('Authorization', `Bearer ${validKey}`);
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({
+      error: {
+        code: 'MerchantNotFound',
+        message: expect.any(String),
+      },
+    });
+  });
+
   it('returns an empty-state meta payload for trends when no data exists', async () => {
     const start = '2024-01-01';
     const end = '2024-01-31';

@@ -5,7 +5,7 @@
   "main": "src/monitor.js",
   "scripts": {
     "start": "node src/monitor.js",
-    "test": "node --test --experimental-test-coverage src/monitor.test.js",
+    "test": "node --test --experimental-test-coverage src/monitor.test.js src/redact.test.js",
     "coverage": "node --test --experimental-test-coverage src/monitor.test.js"
   },
   "dependencies": {

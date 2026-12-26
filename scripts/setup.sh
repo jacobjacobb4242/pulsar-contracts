@@ -127,7 +127,32 @@ case "$OS" in
   Darwin*) PLATFORM="macos" ;;
   *)       error "Unsupported platform: $OS. This script supports Linux and macOS." ;;
 esac
-info "Detected platform: $PLATFORM"
+ARCH="$(uname -m)"
+info "Detected platform: $PLATFORM ($ARCH)"
+
+# ── Apple Silicon ─────────────────────────────────────────────────────────────
+# Builds run natively on arm64: no Rosetta 2 or cross-compilation flags are
+# needed. The usual causes of linker errors are missing Xcode Command Line
+# Tools and an x86_64 toolchain installed from a Rosetta shell.
+check_macos() {
+  [ "$PLATFORM" = "macos" ] || return 0
+
+  if ! xcode-select -p &>/dev/null; then
+    error "Xcode Command Line Tools not found (they provide the linker). Run 'xcode-select --install', then re-run this script."
+  fi
+
+  # Under Rosetta `uname -m` reports x86_64, so ask the kernel instead.
+  if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = "1" ]; then
+    error "This shell is running under Rosetta 2. Open a native arm64 terminal (or run 'arch -arm64 bash scripts/setup.sh')."
+  fi
+
+  if [ "$ARCH" = "arm64" ] && command -v rustc &>/dev/null; then
+    if ! rustc -vV | grep -q '^host: aarch64-apple-darwin$'; then
+      warn "Rust is not a native arm64 toolchain. Fix with:"
+      warn "  rustup set default-host aarch64-apple-darwin && rustup toolchain install stable && rustup default stable"
+    fi
+  fi
+}
 
 # ── 1. Rust ───────────────────────────────────────────────────────────────────
 install_rust() {
@@ -219,6 +244,7 @@ main() {
   echo "=============================================="
   echo ""
 
+  check_macos
   check_requirements
 
   install_rust

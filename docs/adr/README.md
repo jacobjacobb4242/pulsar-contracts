@@ -18,8 +18,17 @@ new contributors understand trade-offs and avoid re-litigating settled decisions
 | [ADR-0005](./0005-analytics-and-reporting.md) | Analytics and Reporting Strategy | Accepted |
 | [ADR-0006](./0006-payment-id-index-cap.md) | Cap Merchant/Payer Payment-ID Index at 10,000 Entries (SC-013) | Accepted |
 | [ADR-0007](./0007-subscription-payment-model.md) | Subscription Payment Model | Accepted |
-| [ADR-0008](./0008-merchant-category-management.md) | Merchant Category Management | Accepted |
-| [ADR-0009](./0009-whitelist-enforcement-model.md) | Merchant Whitelist Enforcement Model (SC-065) | Accepted |
+| [ADR-0008](./0008-ssr-seo-strategy.md) | SSR/SSG Strategy for SEO-Critical Pages | Accepted |
+| [ADR-0008](./0008-whitelist-enforcement-model.md) | Merchant Whitelist Enforcement Model (SC-065) | Accepted |
+
+## Modules excluded from the production architecture
+
+These modules are compiled only with a non-default feature and are not part of
+the deployed contract:
+
+| Module | Feature | Purpose |
+|---|---|---|
+| `contracts/payment-processing-contract/src/webhook.rs` | `scaffold` | Reference model of webhook signing, retry, and delivery tracking. Production webhooks are handled by `services/webhook`. Tested in CI with `--all-features`. |
 
 ## Creating a new ADR
 

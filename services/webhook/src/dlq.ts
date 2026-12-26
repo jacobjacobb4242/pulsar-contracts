@@ -9,8 +9,8 @@
  *
  * Storage
  * -------
- * Entries are persisted to the `dlq_entries` database table (see
- * services/webhook/migrations/001_create_dlq_entries.sql) via the shared
+ * Entries are persisted to the `dlq_entries` database table (created by
+ * `initStore` in store.ts) via the shared
  * pg Pool.  This ensures permanently failed deliveries survive process
  * restarts and can still be replayed through the admin API afterwards.
  *
@@ -43,6 +43,8 @@ export const DLQ_ALERT_THRESHOLD =
 export interface DlqEntry {
   /** Unique identifier for this DLQ entry. */
   id: string;
+  /** Merchant whose secret signs a replay; absent on entries that predate signing. */
+  merchantAddress?: string;
   /** The target URL that could not be reached. */
   url: string;
   /** The payload that failed to deliver. */
@@ -59,6 +61,28 @@ export interface DlqEntry {
   lastReplayAt?: string;
   /** Number of replay attempts made from the DLQ. */
   replayAttempts: number;
+}
+
+export type ReplayOutcome = "success" | "failure";
+
+export type OperatorType = "ip" | "api_key" | "unknown";
+
+/**
+ * Append-only audit record for a DLQ replay operation.
+ */
+export interface DlqReplayAuditEntry {
+  /** Identifier of the DLQ entry that was replayed. */
+  entryId: string;
+  /** Operator identifier (IP address or API key). */
+  operator: string;
+  /** How the operator was identified. */
+  operatorType: OperatorType;
+  /** ISO-8601 timestamp of the replay operation. */
+  timestamp: string;
+  /** Outcome of the replay attempt. */
+  outcome: ReplayOutcome;
+  /** Error message when the outcome is "failure". */
+  error?: string;
 }
 
 // ── Database connection ────────────────────────────────────────────────────────
@@ -97,6 +121,7 @@ function generateId(): string {
 
 interface DlqRow {
   id: string;
+  merchant_address: string | null;
   url: string;
   payload: WebhookPayload;
   first_attempt_at: string | Date;
@@ -115,6 +140,7 @@ function toIso(value: string | Date): string {
 function rowToEntry(row: DlqRow): DlqEntry {
   return {
     id: row.id,
+    merchantAddress: row.merchant_address ?? undefined,
     url: row.url,
     payload: row.payload,
     firstAttemptAt: toIso(row.first_attempt_at),
@@ -123,6 +149,26 @@ function rowToEntry(row: DlqRow): DlqEntry {
     lastError: row.last_error,
     lastReplayAt: row.last_replay_at ? toIso(row.last_replay_at) : undefined,
     replayAttempts: row.replay_attempts,
+  };
+}
+
+interface DlqReplayAuditRow {
+  entry_id: string;
+  operator: string;
+  operator_type: string;
+  timestamp: string | Date;
+  outcome: string;
+  error: string | null;
+}
+
+function rowToAuditEntry(row: DlqReplayAuditRow): DlqReplayAuditEntry {
+  return {
+    entryId: row.entry_id,
+    operator: row.operator,
+    operatorType: row.operator_type as OperatorType,
+    timestamp: toIso(row.timestamp),
+    outcome: row.outcome as ReplayOutcome,
+    error: row.error ?? undefined,
   };
 }
 
@@ -135,7 +181,7 @@ function rowToEntry(row: DlqRow): DlqEntry {
  */
 export async function loadOpenEntries(): Promise<DlqEntry[]> {
   const { rows } = await getPool().query<DlqRow>(
-    `SELECT id, url, payload, first_attempt_at, failed_at, attempts,
+    `SELECT id, merchant_address, url, payload, first_attempt_at, failed_at, attempts,
             last_error, last_replay_at, replay_attempts, replayed
        FROM dlq_entries
       WHERE replayed = false
@@ -159,6 +205,7 @@ export async function loadOpenEntries(): Promise<DlqEntry[]> {
  * wire this to your alerting integration.
  */
 export async function enqueue(
+  merchantAddress: string,
   url: string,
   payload: WebhookPayload,
   attempts: number,
@@ -167,6 +214,7 @@ export async function enqueue(
 ): Promise<DlqEntry> {
   const entry: DlqEntry = {
     id: generateId(),
+    merchantAddress,
     url,
     payload,
     firstAttemptAt,
@@ -179,8 +227,8 @@ export async function enqueue(
   await getPool().query(
     `INSERT INTO dlq_entries
        (id, url, payload, first_attempt_at, failed_at, attempts,
-        last_error, last_replay_at, replay_attempts, replayed)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        last_error, last_replay_at, replay_attempts, replayed, merchant_address)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
     [
       entry.id,
       entry.url,
@@ -192,6 +240,7 @@ export async function enqueue(
       entry.lastReplayAt ?? null,
       entry.replayAttempts,
       false,
+      merchantAddress,
     ],
   );
 
@@ -211,7 +260,7 @@ export async function enqueue(
  */
 export async function getEntry(id: string): Promise<DlqEntry | undefined> {
   const { rows } = await getPool().query<DlqRow>(
-    `SELECT id, url, payload, first_attempt_at, failed_at, attempts,
+    `SELECT id, merchant_address, url, payload, first_attempt_at, failed_at, attempts,
             last_error, last_replay_at, replay_attempts, replayed
        FROM dlq_entries
       WHERE id = $1`,
@@ -228,7 +277,7 @@ export async function getEntry(id: string): Promise<DlqEntry | undefined> {
 export async function listEntries(urlPrefix?: string): Promise<DlqEntry[]> {
   const { rows } = urlPrefix
     ? await getPool().query<DlqRow>(
-        `SELECT id, url, payload, first_attempt_at, failed_at, attempts,
+        `SELECT id, merchant_address, url, payload, first_attempt_at, failed_at, attempts,
                 last_error, last_replay_at, replay_attempts, replayed
            FROM dlq_entries
           WHERE url LIKE $1
@@ -236,7 +285,7 @@ export async function listEntries(urlPrefix?: string): Promise<DlqEntry[]> {
         [`${urlPrefix}%`],
       )
     : await getPool().query<DlqRow>(
-        `SELECT id, url, payload, first_attempt_at, failed_at, attempts,
+        `SELECT id, merchant_address, url, payload, first_attempt_at, failed_at, attempts,
                 last_error, last_replay_at, replay_attempts, replayed
            FROM dlq_entries
           ORDER BY failed_at DESC`,
@@ -274,7 +323,7 @@ export async function markReplayAttempt(
         SET last_replay_at = $2,
             replay_attempts = replay_attempts + 1
       WHERE id = $1
-      RETURNING id, url, payload, first_attempt_at, failed_at, attempts,
+      RETURNING id, merchant_address, url, payload, first_attempt_at, failed_at, attempts,
                 last_error, last_replay_at, replay_attempts, replayed`,
     [id, new Date().toISOString()],
   );
@@ -294,6 +343,57 @@ export async function markReplayed(id: string): Promise<boolean> {
   );
   openEntries.delete(id);
   return (result.rowCount ?? 0) > 0;
+}
+
+// ── Replay audit log ──────────────────────────────────────────────────────────
+
+/**
+ * Append a replay audit record to the append-only `dlq_replay_audit` table.
+ *
+ * The table is append-only: rows are never updated or deleted, providing a
+ * durable trail of who replayed which DLQ entry, when, and with what result.
+ */
+export async function recordReplayAudit(
+  audit: DlqReplayAuditEntry,
+): Promise<DlqReplayAuditEntry> {
+  const timestamp = audit.timestamp ?? new Date().toISOString();
+  await getPool().query(
+    `INSERT INTO dlq_replay_audit
+       (entry_id, operator, operator_type, timestamp, outcome, error)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [
+      audit.entryId,
+      audit.operator,
+      audit.operatorType,
+      timestamp,
+      audit.outcome,
+      audit.error ?? null,
+    ],
+  );
+
+  console.info(
+    `[dlq] Replay audit — entryId=${audit.entryId} operator=${audit.operator} ` +
+      `operatorType=${audit.operatorType} outcome=${audit.outcome}` +
+      (audit.error ? ` error="${audit.error}"` : ""),
+  );
+
+  return { ...audit, timestamp };
+}
+
+/**
+ * Fetch the replay audit log for a given DLQ entry ID, oldest first.
+ */
+export async function getReplayAuditLog(
+  entryId: string,
+): Promise<DlqReplayAuditEntry[]> {
+  const { rows } = await getPool().query<DlqReplayAuditRow>(
+    `SELECT entry_id, operator, operator_type, timestamp, outcome, error
+       FROM dlq_replay_audit
+      WHERE entry_id = $1
+      ORDER BY timestamp ASC`,
+    [entryId],
+  );
+  return rows.map(rowToAuditEntry);
 }
 
 // ── Alert helper ──────────────────────────────────────────────────────────────

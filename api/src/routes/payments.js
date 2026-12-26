@@ -3,6 +3,7 @@ import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { invoke, view, validateStellarAddress } from "../contractClient.js";
+import { CircuitOpenError } from "../circuitBreaker.js";
 
 // Version-agnostic payments router. Mount under a versioned prefix, e.g.
 // app.use("/api/v1/payments", paymentsRouter) and later "/api/v2/payments".
@@ -89,6 +90,7 @@ router.post("/", paymentsLimiter, async (req, res, next) => {
 });
 
 const MAX_BATCH_SIZE = 50;
+const MAX_PAGE_SIZE = parseInt(process.env.MAX_PAGE_SIZE, 10) || 100;
 
 /**
  * POST /api/v1/payments/batch (mounted at /api/v1/payments; version-agnostic router)
@@ -125,6 +127,9 @@ router.post("/batch", async (req, res, next) => {
         ]);
         results.push({ index: i, order_id: orderId, success: true, tx_hash: txHash ?? null });
       } catch (err) {
+        // Nothing was submitted yet: fail the whole batch with a 503. Later on,
+        // report per order so earlier successes are not lost.
+        if (err instanceof CircuitOpenError && !results.some((r) => r.success)) throw err;
         results.push({
           index: i,
           order_id: orderId ?? null,

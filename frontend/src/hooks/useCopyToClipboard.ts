@@ -18,11 +18,15 @@ export function useCopyToClipboard(resetDelay = 2000) {
           textarea.style.cssText =
             "position:fixed;top:-9999px;left:-9999px;opacity:0";
           document.body.appendChild(textarea);
-          textarea.focus();
-          textarea.select();
-          const ok = document.execCommand("copy");
-          document.body.removeChild(textarea);
-          if (!ok) throw new Error("execCommand copy failed");
+          try {
+            textarea.focus();
+            textarea.select();
+            if (!document.execCommand("copy")) {
+              throw new Error("execCommand copy failed");
+            }
+          } finally {
+            document.body.removeChild(textarea);
+          }
         }
         setStatus("copied");
       } catch {

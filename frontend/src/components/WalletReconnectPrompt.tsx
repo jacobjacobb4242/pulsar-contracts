@@ -257,6 +257,8 @@ export interface WalletReconnectPromptProps {
   enabled?: boolean;
   /** Force the prompt visible regardless of detection (useful for tests). */
   forceVisible?: boolean;
+  /** Show the pre-expiry warning banner (5 minutes before expiry). */
+  showExpiryWarning?: boolean;
 }
 
 /**
@@ -273,8 +275,10 @@ export function WalletReconnectPrompt({
   pollIntervalMs,
   enabled,
   forceVisible,
+  showExpiryWarning,
 }: WalletReconnectPromptProps) {
   const [dismissed, setDismissed] = useState(false);
+  const [warningDismissed, setWarningDismissed] = useState(false);
 
   const session = useWalletSession({
     freighter,
@@ -282,14 +286,25 @@ export function WalletReconnectPrompt({
     enabled,
     onReconnect: () => {
       setDismissed(false);
+      setWarningDismissed(false);
       onReconnect?.();
     },
   });
 
-  const visible = forceVisible || (session.isDisconnected && !dismissed);
+  // Auto-dismiss the pre-expiry warning once the session is connected again.
+  useEffect(() => {
+    if (!session.isDisconnected) {
+      setWarningDismissed(false);
+    }
+  }, [session.isDisconnected]);
+
+  const expiredVisible = forceVisible || (session.isDisconnected && !dismissed);
+  const warningVisible =
+    !expiredVisible && Boolean(showExpiryWarning) && !warningDismissed;
 
   const handleReconnect = useCallback(async () => {
     setDismissed(false);
+    setWarningDismissed(false);
     onReconnect?.();
     await session.reconnect();
   }, [onReconnect, session]);
@@ -299,7 +314,11 @@ export function WalletReconnectPrompt({
     onDismiss?.();
   }, [onDismiss]);
 
-  if (!visible) return null;
+  const handleWarningDismiss = useCallback(() => {
+    setWarningDismissed(true);
+  }, []);
+
+  if (!expiredVisible && !warningVisible) return null;
 
   return (
     <div
@@ -307,7 +326,9 @@ export function WalletReconnectPrompt({
       className="rounded-md bg-yellow-50 dark:bg-yellow-900/30 border border-yellow-300 dark:border-yellow-700 p-3 flex items-center justify-between gap-4 text-sm text-yellow-800 dark:text-yellow-200"
     >
       <span>
-        ⚠️ Your wallet session has expired. Please reconnect to continue.
+        {expiredVisible
+          ? "⚠️ Your wallet session has expired. Please reconnect to continue."
+          : "⚠️ Your wallet session will expire soon. Reconnect to continue."}
       </span>
       <div className="flex gap-2 shrink-0">
         <button
@@ -318,7 +339,7 @@ export function WalletReconnectPrompt({
           {session.isReconnecting ? "Reconnecting…" : "Reconnect"}
         </button>
         <button
-          onClick={handleDismiss}
+          onClick={expiredVisible ? handleDismiss : handleWarningDismiss}
           className="rounded border border-yellow-400 dark:border-yellow-600 hover:bg-yellow-100 dark:hover:bg-yellow-900/50 px-3 py-1 text-xs transition-colors"
         >
           Dismiss

@@ -82,6 +82,17 @@ This analysis covers SC-011. A full independent security audit (SEC-001) is stil
 
 ---
 
+## Amount Substitution (SC-079)
+
+When a merchant has a registered signing key, `process_payment_with_signature` verifies the ed25519 signature over the XDR encoding of the **entire** `PaymentOrder`: `order_id`, `merchant_address`, `payer`, `token`, `amount`, `description`, `expires_at` and `metadata`. An order signed for `amount = 100` and submitted with `amount = 200` produces a different payload, so verification fails before any state is written or tokens move. The same holds for every other field.
+
+- **Error reporting:** the host function `ed25519_verify` aborts the invocation on a mismatch. Callers see a host error, not `PaymentError::InvalidSignature`, and cannot tell a modified order from a forged signature.
+- **Unsigned merchants:** if a merchant has no signing key (or an all-zero key), no signature is checked. Those payments rely only on the payer's `require_auth`, so this protection does not apply.
+
+Tests: `src/signature_tamper_tests.rs` covers the amount case and a property test that modifies each field in turn.
+
+---
+
 ## Recommended Auditors
 
 The following firms have demonstrated experience auditing Soroban/Stellar smart contracts or Rust-based blockchain code:
