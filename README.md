@@ -3,11 +3,7 @@
 > Scalable, secure, and decentralized smart contracts for Soroban Stellar.
 
 [![CI](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml/badge.svg)](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml)
-[![Tests](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml/badge.svg?job=test)](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml)
-[![Node Tests](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml/badge.svg?job=node-tests)](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml)
-[![Property Tests](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml/badge.svg?job=property-tests)](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml)
-[![Build](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml/badge.svg?job=build)](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml)
-[![Coverage](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml/badge.svg?job=coverage)](https://github.com/queenannaE/pulsar-contracts/actions/workflows/ci.yml)
+[![Node.js Coverage](https://github.com/queenannaE/pulsar-contracts/actions/workflows/node-coverage.yml/badge.svg)](https://github.com/queenannaE/pulsar-contracts/actions/workflows/node-coverage.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 =======
 
@@ -29,6 +25,8 @@ coordinated disclosure, and the current [rewards and recognition policy](SECURIT
 | [Contract ABI (JSON)](docs/contract-abi.json) | Machine-readable ABI for tooling and code generation |
 | [Idempotency Guide](docs/IDEMPOTENCY_GUIDE.md) | Handling network retries and `PaymentAlreadyExists` safely |
 | [Subscription Guide](docs/SUBSCRIPTION_GUIDE.md) | Recurring-payment lifecycle and the off-chain scheduler requirements |
+| [Payer Guide](docs/PAYER_GUIDE.md) | User guide for the payer dashboard — connecting Freighter, viewing payment history, understanding statuses, and requesting refunds |
+| [Glossary](docs/GLOSSARY.md) | Definitions of Pulsar, Stellar and Soroban terms |
 | [Governance](docs/GOVERNANCE.md) | Process for proposing, reviewing, and approving contract parameter changes |
 | [Privacy & GDPR Considerations](docs/PRIVACY.md) | On-chain personal data, controller/processor roles, legal basis, data subject rights, and integrator recommendations |
 
@@ -66,6 +64,7 @@ coordinated disclosure, and the current [rewards and recognition policy](SECURIT
 - [Security](#security)
 - [CI Monitoring](#ci-monitoring)
 - [Contributing](#contributing)
+- [Contributors](#contributors)
 - [Code of Conduct](#code-of-conduct)
 - [License](#license)
 
@@ -106,53 +105,18 @@ Each on-chain operation that creates or updates contract storage consumes ledger
 
 ---
 
-## Web Applications
+## System Architecture
 
-The repository contains two React applications. **`frontend/` is the primary and
-canonical app** — all new feature work happens there. **`dashboard/` is legacy
-and in maintenance-only mode**; it receives security and critical bug fixes
-only and will be replaced by `frontend/` (see [Migration Strategy](#migration-strategy)).
+Pulsar is built as a distributed system with multiple services. See [ARCHITECTURE.md](docs/ARCHITECTURE.md) for a detailed diagram showing all services and their interactions.
 
-| App | Stack | Status |
-|---|---|---|
-| [`frontend/`](frontend/README.md) | React + TypeScript + Tailwind CSS | **Active development — primary app** |
-| [`dashboard/`](dashboard/README.md) | React + plain JavaScript + CSS | **Legacy — maintenance mode, deprecated** |
+**Key components**:
 
-### Feature Parity Matrix
-
-| Feature | `frontend/` (primary) | `dashboard/` (legacy) | Notes |
-|---|---|---|---|
-| Merchant registration & management | ✅ | ✅ | Both apps cover the full merchant lifecycle |
-| Payment processing (signed payments) | ✅ | ✅ | |
-| Payment history & filtering | ✅ | ✅ | `frontend/` adds cursor pagination UI |
-| Refund workflow (initiate / approve / reject / execute) | ✅ | ✅ | |
-| Multi-signature payments | ✅ | ⚠️ partial | `dashboard/` lacks signer progress UI |
-| Analytics / merchant stats | ✅ | ✅ | |
-| Global stats (admin) | ✅ | ✅ | |
-| Admin config (cleanup period, archive) | ✅ | ⚠️ partial | `dashboard/` exposes archive only |
-| Subscriptions | ✅ | ❌ | Not implemented in `dashboard/` |
-| Internationalisation (i18n) | ✅ | ❌ | `frontend/` only |
-| TypeScript type safety | ✅ | ❌ | `dashboard/` is plain JS |
-| Tailwind design system | ✅ | ❌ | `dashboard/` uses hand-written CSS |
-| Automated component tests | ✅ | ⚠️ partial | |
-
-Legend: ✅ supported · ⚠️ partial · ❌ not supported
-
-### Migration Strategy
-
-**Decision: replace `dashboard/` with `frontend/`.** The two apps will not be
-maintained in parallel long-term.
-
-1. **Freeze** — `dashboard/` is in maintenance mode: security and critical bug
-   fixes only, no new features.
-2. **Close parity gaps** — the remaining `dashboard/`-only workflows (multi-sig
-   signer progress, admin archive/config UI) are ported to `frontend/`.
-3. **Redirect** — once parity is reached, `dashboard/` is marked deprecated in
-   its README and its deployment is redirected to `frontend/`.
-4. **Remove** — the `dashboard/` directory is deleted in a subsequent release.
-
-Track progress against the matrix above; any new feature must be implemented in
-`frontend/` only.
+- **Smart Contract** — Soroban WASM on Stellar network, handles payment logic
+- **REST API** — Express.js service for order creation, payment submission, and health checks
+- **Event Indexer** — Node.js service that streams contract events into PostgreSQL
+- **Analytics Service** — Aggregates and reports on payment data
+- **Webhook Service** — Sends real-time notifications of payment events
+- **Frontend** — React-based merchant dashboard and payment UI
 
 ---
 
@@ -1131,26 +1095,37 @@ in CONTRIBUTING.md for the full list of required status checks.
 
 ---
 
-## CI Monitoring
+## Contributors
 
-The CI pipeline itself is monitored so that stuck, silently failing, or
-slow workflows do not go unnoticed and block PRs.
+Thanks to everyone who has contributed to Pulsar! Contributions of all kinds are
+recognised — code, documentation, tests, design, bug reports, reviews, and more.
 
-- **Failure alerts** — a `workflow_run`-triggered workflow
-  (`.github/workflows/ci-monitor.yml`) posts a Slack notification whenever any
-  workflow fails on `main`.
-- **Long-running build alerts** — the same workflow checks the run duration and
-  alerts when a build exceeds **20 minutes**.
-- **Slack webhook** — notifications are sent to the team channel via the
-  `SLACK_WEBHOOK_URL` repository secret (configured under
-  *Settings → Secrets and variables → Actions*). If the secret is unset, the
-  monitor logs a warning and skips the notification rather than failing.
-- **Notification channel** — `#pulsar-ci` in the team Slack workspace.
-- **Badges** — per-job CI status badges (test, node-tests, property-tests,
-  build, coverage) are shown at the top of this README.
+<!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
+[![All Contributors](https://img.shields.io/badge/all_contributors-1-orange.svg?style=flat-square)](#contributors)
+<!-- ALL-CONTRIBUTORS-BADGE:END -->
 
-See [CI Monitoring Guide](docs/CI_MONITORING.md) for setup details and
-troubleshooting.
+<!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
+<!-- prettier-ignore-start -->
+<!-- markdownlint-disable -->
+<table>
+  <tbody>
+    <tr>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/queenannaE"><img src="https://avatars.githubusercontent.com/u/9919?v=4?s=100" width="100px;" alt="queenannaE"/><br /><sub><b>queenannaE</b></sub></a><br /><a href="#maintenance-queenannaE" title="Maintenance">🚧</a> <a href="https://github.com/queenannaE/pulsar-contracts/commits?author=queenannaE" title="Code">💻</a> <a href="https://github.com/queenannaE/pulsar-contracts/commits?author=queenannaE" title="Documentation">📖</a></td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- markdownlint-restore -->
+<!-- prettier-ignore-end -->
+
+<!-- ALL-CONTRIBUTORS-LIST:END -->
+
+> **New here?** After your first merged contribution, comment
+> `@all-contributors please add @<your-username> for <contribution-type>` on your
+> pull request (or ask a maintainer to do so) and the bot will add you to the
+> table above. See
+> [Adding a contributor](CONTRIBUTING.md#adding-a-contributor) in
+> CONTRIBUTING.md for details.
 
 ---
 

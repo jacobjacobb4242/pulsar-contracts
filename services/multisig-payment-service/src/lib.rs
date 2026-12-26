@@ -691,4 +691,140 @@ mod tests {
         let err = svc.reconcile("DOES_NOT_EXIST").unwrap_err();
         assert_eq!(err, MultisigServiceError::PaymentNotFound);
     }
+
+    // ── Lifecycle coverage ──────────────────────────────────────────────────
+
+    fn order_with_expiry() -> PaymentOrder {
+        PaymentOrder {
+            expires_at: Some(Utc::now() + chrono::Duration::hours(1)),
+            ..sample_order()
+        }
+    }
+
+    #[test]
+    fn initiate_rejects_empty_signers() {
+        let mut svc = MultisigService::new();
+        let err = svc
+            .initiate_multisig_payment(
+                "PAYER_001".into(),
+                "MS_EMPTY".into(),
+                order_with_expiry(),
+                vec![],
+                3600,
+            )
+            .unwrap_err();
+        assert_eq!(err, MultisigServiceError::InvalidInput);
+    }
+
+    #[test]
+    fn initiate_rejects_duplicate_signers() {
+        let mut svc = MultisigService::new();
+        let err = svc
+            .initiate_multisig_payment(
+                "PAYER_001".into(),
+                "MS_DUP_SIGNER".into(),
+                order_with_expiry(),
+                vec!["SIGNER_1".into(), "SIGNER_1".into()],
+                3600,
+            )
+            .unwrap_err();
+        assert_eq!(err, MultisigServiceError::InvalidInput);
+    }
+
+    #[test]
+    fn initiate_rejects_duplicate_payment_id() {
+        let mut svc = MultisigService::new();
+        svc.initiate_multisig_payment(
+            "PAYER_001".into(),
+            "MS_DUP_ID".into(),
+            order_with_expiry(),
+            vec!["SIGNER_1".into()],
+            3600,
+        )
+        .unwrap();
+
+        let err = svc
+            .initiate_multisig_payment(
+                "PAYER_001".into(),
+                "MS_DUP_ID".into(),
+                order_with_expiry(),
+                vec!["SIGNER_2".into()],
+                3600,
+            )
+            .unwrap_err();
+        assert_eq!(err, MultisigServiceError::DuplicateMultisig);
+    }
+
+    #[test]
+    fn duplicate_signature_is_rejected() {
+        let mut svc = MultisigService::new();
+        initiate(&mut svc, "MS_DUP_SIG", vec!["SIGNER_1", "SIGNER_2"]);
+
+        svc.sign_multisig_payment("SIGNER_1".into(), "MS_DUP_SIG").unwrap();
+        let err = svc
+            .sign_multisig_payment("SIGNER_1".into(), "MS_DUP_SIG")
+            .unwrap_err();
+        assert_eq!(err, MultisigServiceError::InvalidInput);
+
+        let payment = svc.get_multisig_payment("MS_DUP_SIG").unwrap();
+        assert_eq!(payment.signatures, vec!["SIGNER_1"]);
+    }
+
+    #[test]
+    fn unauthorized_signer_is_rejected() {
+        let mut svc = MultisigService::new();
+        initiate(&mut svc, "MS_UNAUTH", vec!["SIGNER_1"]);
+
+        let err = svc
+            .sign_multisig_payment("STRANGER".into(), "MS_UNAUTH")
+            .unwrap_err();
+        assert_eq!(err, MultisigServiceError::Unauthorized);
+    }
+
+    #[test]
+    fn execute_before_threshold_returns_insufficient_signatures() {
+        let mut svc = MultisigService::new();
+        initiate(&mut svc, "MS_THRESHOLD", vec!["SIGNER_1", "SIGNER_2"]);
+        svc.sign_multisig_payment("SIGNER_1".into(), "MS_THRESHOLD").unwrap();
+
+        let err = svc
+            .execute_multisig_payment("SIGNER_1".into(), "MS_THRESHOLD")
+            .unwrap_err();
+        assert_eq!(
+            err,
+            MultisigServiceError::InsufficientSignatures { have: 1, need: 2 }
+        );
+    }
+
+    #[test]
+    fn full_lifecycle_initiate_sign_threshold_execute() {
+        let mut svc = MultisigService::new();
+        let payment = svc
+            .initiate_multisig_payment(
+                "PAYER_001".into(),
+                "MS_LIFECYCLE".into(),
+                order_with_expiry(),
+                vec!["SIGNER_1".into(), "SIGNER_2".into(), "SIGNER_3".into()],
+                3600,
+            )
+            .unwrap();
+        assert!(!payment.executed);
+        assert!(payment.signatures.is_empty());
+
+        svc.sign_multisig_payment("SIGNER_1".into(), "MS_LIFECYCLE").unwrap();
+        svc.sign_multisig_payment("SIGNER_2".into(), "MS_LIFECYCLE").unwrap();
+        svc.sign_multisig_payment("SIGNER_3".into(), "MS_LIFECYCLE").unwrap();
+
+        let executed = svc
+            .execute_multisig_payment("SIGNER_1".into(), "MS_LIFECYCLE")
+            .unwrap();
+        assert!(executed.executed);
+        assert_eq!(executed.signatures.len(), 3);
+
+        // Re-execution is rejected.
+        let err = svc
+            .execute_multisig_payment("SIGNER_1".into(), "MS_LIFECYCLE")
+            .unwrap_err();
+        assert_eq!(err, MultisigServiceError::AlreadyExecuted);
+    }
 }

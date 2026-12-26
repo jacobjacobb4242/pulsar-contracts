@@ -13,6 +13,39 @@ export function Spinner({ label = "Loading…" }: { label?: string }) {
   );
 }
 
+interface LoadingButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  loading: boolean;
+  /** Visible text shown next to the spinner while loading. */
+  loadingLabel?: string;
+}
+
+/**
+ * Button for contract calls. While loading it is announced as busy and shows a
+ * pulsing ring at full opacity; only a genuinely disabled button is dimmed.
+ */
+export function LoadingButton({
+  loading,
+  loadingLabel,
+  disabled,
+  className = "",
+  children,
+  ...rest
+}: LoadingButtonProps) {
+  const stateClass = loading
+    ? "cursor-wait ring-2 ring-offset-2 ring-blue-400 animate-pulse"
+    : "disabled:opacity-50 disabled:cursor-not-allowed";
+  return (
+    <button
+      {...rest}
+      disabled={disabled || loading}
+      className={`${className} ${stateClass}`}
+      {...(loading ? { "aria-busy": true, "aria-label": "Submitting, please wait" } : {})}
+    >
+      {loading ? <Spinner label={loadingLabel} /> : children}
+    </button>
+  );
+}
+
 export function ErrorMessage({ message }: { message: string }) {
   return (
     <div role="alert" className="rounded-md bg-red-50 dark:bg-red-900/30 border border-red-300 dark:border-red-700 p-3 text-sm text-red-700 dark:text-red-300">

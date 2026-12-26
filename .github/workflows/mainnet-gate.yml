@@ -1,0 +1,40 @@
+name: Mainnet Gate
+
+# MISC-071: fails unless the newest maintainer-opened `mainnet-checklist` issue
+# is closed as completed with every box ticked. Mainnet deploys are manual, so
+# run this first; an automated deploy job must call it and list it in `needs`.
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  issues: read
+
+jobs:
+  checklist:
+    name: Mainnet checklist complete
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the checklist issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Template labels apply to anyone's issue, so only trust maintainers'.
+          issue=$(gh api "repos/$GITHUB_REPOSITORY/issues?labels=mainnet-checklist&state=all&per_page=100" \
+            --jq '[.[] | select(.pull_request == null)
+                   | select(.author_association | IN("OWNER", "MEMBER", "COLLABORATOR"))][0] // empty')
+          if [ -z "$issue" ]; then
+            echo "::error::No maintainer-opened issue labelled mainnet-checklist found."
+            exit 1
+          fi
+          url=$(jq -r .html_url <<< "$issue")
+          if ! jq -e '.state == "closed" and .state_reason == "completed"' <<< "$issue" > /dev/null; then
+            echo "::error::Checklist is not closed as completed: $url"
+            exit 1
+          fi
+          if ! jq -e '(.body // "") | test("- \\[[xX]\\]") and (test("- \\[ \\]") | not)' <<< "$issue" > /dev/null; then
+            echo "::error::Checklist has unticked or missing items: $url"
+            exit 1
+          fi
+          echo "Mainnet checklist complete: $url"

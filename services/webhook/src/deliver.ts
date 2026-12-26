@@ -3,6 +3,8 @@ import https from "https";
 import http from "http";
 import { URL } from "url";
 import * as dlq from "./dlq";
+import { SIGNATURE_HEADER, signPayload } from "./signature";
+import { getWebhookSecret } from "./store";
 
 export interface WebhookPayload {
   event: string;
@@ -104,8 +106,12 @@ export function assertSecureUrl(url: string): void {
  *   GET  /admin/dlq           — list all failed deliveries
  *   GET  /admin/dlq/:id       — inspect a single entry
  *   POST /admin/dlq/:id/replay — replay a single entry
+ *
+ * Every request is signed with the merchant's secret. If no secret is
+ * available the delivery ends up in the DLQ; it is never sent unsigned.
  */
 export async function deliver(
+  merchantAddress: string,
   url: string,
   payload: WebhookPayload,
   requestId?: string,
@@ -113,20 +119,27 @@ export async function deliver(
   // Reject insecure targets before any delivery attempt is made.
   assertSecureUrl(url);
 
-  const body = JSON.stringify(payload);
+  const safePayload: WebhookPayload = {
+    ...payload,
+    data: filterEventData(payload.event, payload.data),
+  };
+  const body = JSON.stringify(safePayload);
   const firstAttemptAt = new Date().toISOString();
   let lastError = "unknown error";
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
-      await post(url, body, requestId);
-      return; // success — nothing to DLQ
+      const result = await signAndPost(merchantAddress, url, body, requestId);
+      if (result.statusCode >= 200 && result.statusCode < 300) {
+        return; // success — nothing to DLQ
+      }
+      throw new Error(`HTTP ${result.statusCode}`);
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
 
       if (attempt === MAX_ATTEMPTS) {
         // All attempts exhausted — move to DLQ (with the filtered payload).
-        dlq.enqueue(url, safePayload, attempt, lastError, firstAttemptAt);
+        await dlq.enqueue(merchantAddress, url, safePayload, attempt, lastError, firstAttemptAt);
         return;
       }
 
@@ -141,7 +154,40 @@ export async function deliver(
 
 // ── Internal helpers ──────────────────────────────────────────────────────────
 
-function post(url: string, body: string, requestId?: string): Promise<void> {
+export interface PostResult {
+  statusCode: number;
+  body: string;
+}
+
+/**
+ * Sign and send a single payload without retries, resolving with the target's
+ * response whatever its status. Used by the webhook test endpoint.
+ */
+export function deliverOnce(
+  merchantAddress: string,
+  url: string,
+  payload: object,
+  requestId?: string,
+): Promise<PostResult> {
+  return signAndPost(merchantAddress, url, JSON.stringify(payload), requestId);
+}
+
+async function signAndPost(
+  merchantAddress: string,
+  url: string,
+  body: string,
+  requestId?: string,
+): Promise<PostResult> {
+  const secret = await getWebhookSecret(merchantAddress);
+  return post(url, body, signPayload(secret, body), requestId);
+}
+
+function post(
+  url: string,
+  body: string,
+  signature: string,
+  requestId?: string,
+): Promise<PostResult> {
   return new Promise((resolve, reject) => {
     // Guard again so no plain-HTTP request can ever be issued.
     try {
@@ -156,6 +202,7 @@ function post(url: string, body: string, requestId?: string): Promise<void> {
       "Content-Type": "application/json",
       "Content-Length": Buffer.byteLength(body),
       "User-Agent": "pulsar-webhook/0.1",
+      [SIGNATURE_HEADER]: signature,
     };
     if (requestId) {
       headers["X-Request-ID"] = requestId;

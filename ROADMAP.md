@@ -50,7 +50,7 @@ This document communicates planned features, priorities, and release milestones 
 ### Acceptance Criteria
 - [ ] Independent security audit completed with findings addressed
 - [ ] Gas / resource optimisation pass on all contract functions
-- [ ] Mainnet deployment with verified contract address
+- [ ] Mainnet deployment with verified contract address ([live checklist](https://github.com/queenannaE/pulsar-contracts/issues?q=is%3Aissue+label%3Amainnet-checklist))
 - [ ] Full API documentation site (auto-generated from source)
 - [ ] Merchant dashboard UI (registration, payment analytics, refund management)
 - [ ] Rate limiting and abuse-prevention mechanisms

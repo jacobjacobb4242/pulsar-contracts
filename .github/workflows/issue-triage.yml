@@ -1,0 +1,60 @@
+name: Issue Triage
+
+on:
+  issues:
+    types: [opened]
+  schedule:
+    - cron: '0 9 * * 1'  # Weekly on Monday at 09:00 UTC
+  workflow_dispatch: {}
+
+permissions:
+  issues: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  label-new-issue:
+    name: Label new issue
+    if: github.event_name == 'issues'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Add needs-triage label
+        env:
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          gh label create needs-triage --color FBCA04 \
+            --description "Awaiting maintainer triage" --force
+          gh issue edit "$ISSUE_NUMBER" --add-label needs-triage
+
+  remind-maintainers:
+    name: Remind maintainers of stale triage
+    if: github.event_name != 'issues'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Comment on needs-triage issues older than 7 days
+        env:
+          MAINTAINER: ${{ github.repository_owner }}
+        run: |
+          cutoff=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          numbers=$(gh issue list --state open --label needs-triage \
+            --search "created:<$cutoff" --limit 200 --json number --jq '.[].number')
+          for number in $numbers; do
+            gh issue comment "$number" \
+              --body "@$MAINTAINER this issue has been waiting for triage for more than 7 days."
+          done
+
+  help-wanted:
+    name: Promote good first issues
+    if: github.event_name != 'issues'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Add help wanted to unassigned good first issues
+        run: |
+          numbers=$(gh issue list --state open \
+            --search 'label:"good first issue" -label:"help wanted" -label:needs-triage no:assignee' \
+            --limit 200 --json number --jq '.[].number')
+          for number in $numbers; do
+            gh issue edit "$number" --add-label "help wanted"
+          done

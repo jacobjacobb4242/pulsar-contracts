@@ -330,3 +330,106 @@ describe("standardized error middleware", () => {
     }
   });
 });
+
+// ── Soroban RPC timeout ───────────────────────────────────────────────────────
+
+describe("contractClient RPC timeout", () => {
+  const RPC_URL = "https://rpc.example.invalid";
+  const TIMEOUT_MS = 50;
+
+  let contractClient;
+  let errorMiddleware;
+  let prevTimeout;
+  let prevRpcUrl;
+
+  beforeEach(async () => {
+    prevTimeout = process.env.SOROBAN_RPC_TIMEOUT_MS;
+    prevRpcUrl = process.env.SOROBAN_RPC_URL;
+    process.env.SOROBAN_RPC_TIMEOUT_MS = String(TIMEOUT_MS);
+    process.env.SOROBAN_RPC_URL = RPC_URL;
+    ({ errorMiddleware } = await import("./middleware/error.js"));
+    contractClient = await import("./contractClient.js");
+  });
+
+  function restoreEnv() {
+    if (prevTimeout === undefined) delete process.env.SOROBAN_RPC_TIMEOUT_MS;
+    else process.env.SOROBAN_RPC_TIMEOUT_MS = prevTimeout;
+    if (prevRpcUrl === undefined) delete process.env.SOROBAN_RPC_URL;
+    else process.env.SOROBAN_RPC_URL = prevRpcUrl;
+  }
+
+  function makeHangingServer() {
+    return {
+      simulateTransaction: () => new Promise(() => {}),
+      sendTransaction: () => new Promise(() => {}),
+      getAccount: () => new Promise(() => {}),
+    };
+  }
+
+  it("rejects view() with a timeout error within the configured duration", async () => {
+    const server = makeHangingServer();
+    const started = Date.now();
+    await assert.rejects(
+      () => contractClient.view(server, "balance", []),
+      (err) => {
+        assert.ok(err instanceof Error);
+        assert.equal(err.status, 504);
+        assert.match(err.message, /timed out/i);
+        return true;
+      }
+    );
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed < TIMEOUT_MS * 20, `expected timeout near ${TIMEOUT_MS}ms, got ${elapsed}ms`);
+    restoreEnv();
+  });
+
+  it("rejects invoke() with a timeout error when sendTransaction hangs", async () => {
+    const server = makeHangingServer();
+    await assert.rejects(
+      () => contractClient.invoke(server, "transfer", []),
+      (err) => {
+        assert.ok(err instanceof Error);
+        assert.equal(err.status, 504);
+        assert.match(err.message, /timed out/i);
+        return true;
+      }
+    );
+    restoreEnv();
+  });
+
+  it("logs the timeout event with the RPC URL and elapsed time", async () => {
+    const server = makeHangingServer();
+    const logged = [];
+    const origError = console.error;
+    console.error = (...args) => { logged.push(args.map(String).join(" ")); };
+    try {
+      await assert.rejects(() => contractClient.view(server, "balance", []));
+    } finally {
+      console.error = origError;
+      restoreEnv();
+    }
+    const entry = logged.find((line) => /timed out/i.test(line));
+    assert.ok(entry, `expected a timeout log entry, got: ${JSON.stringify(logged)}`);
+    assert.ok(entry.includes(RPC_URL), `log entry should include RPC URL: ${entry}`);
+    assert.match(entry, /\d+\s?ms/, `log entry should include elapsed time: ${entry}`);
+  });
+
+  it("maps the timeout error to HTTP 504 in the error middleware", async () => {
+    const server = makeHangingServer();
+    let timeoutErr;
+    try {
+      await contractClient.view(server, "balance", []);
+    } catch (err) {
+      timeoutErr = err;
+    } finally {
+      restoreEnv();
+    }
+    assert.ok(timeoutErr, "expected view() to reject");
+
+    const app = makeErrorApp(errorMiddleware);
+    app.get("/rpc", () => { throw timeoutErr; });
+    const res = await app.request("/rpc");
+    assert.equal(res.statusCode, 504);
+    assertStandardError(res.body);
+  });
+});

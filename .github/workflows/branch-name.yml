@@ -1,0 +1,26 @@
+name: Branch name lint
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+
+jobs:
+  branch-name:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check branch name convention
+        env:
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          # feat/<issue>-desc, fix/<issue>-desc, docs/<issue>-desc, refactor/<issue>-desc,
+          # test/<issue>-desc, perf/<issue>-desc, or chore/<desc> (issue optional).
+          # Issue part may be a single number or a range/list like 473-476.
+          PATTERN='^((feat|fix|docs|refactor|test|perf|ci)/[0-9]+(-[a-z0-9]+)+|chore/[a-z0-9]+(-[a-z0-9]+)*|dependabot/.+|release/v?[0-9]+\.[0-9]+\.[0-9]+.*)$'
+          if [[ "$BRANCH" =~ $PATTERN ]]; then
+            echo "Branch name '$BRANCH' follows the convention."
+          else
+            echo "::error::Branch name '$BRANCH' does not follow the convention."
+            echo "Use feat/<issue-number>-short-description, fix/<issue-number>-..., or chore/<description>."
+            echo "See CONTRIBUTING.md#branch-naming."
+            exit 1
+          fi

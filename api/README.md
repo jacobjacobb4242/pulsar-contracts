@@ -20,6 +20,14 @@ export STELLAR_RPC_URL=https://soroban-testnet.stellar.org
 export SOURCE_SECRET_KEY=<secret_key_with_funds>
 ```
 
+Optional circuit breaker settings for Soroban RPC calls:
+
+| Variable | Default | Description |
+|---|---|---|
+| `RPC_CIRCUIT_FAILURE_THRESHOLD` | `5` | Consecutive RPC failures before the circuit opens |
+| `RPC_CIRCUIT_RECOVERY_MS` | `30000` | Time the circuit stays open before a probe is allowed |
+| `RPC_TIMEOUT_MS` | `10000` | Per-call timeout; a timeout counts as a failure |
+
 ## Run
 
 ```bash
@@ -59,6 +67,18 @@ Example response:
 ```
 
 ## Endpoints
+
+### Health
+
+**GET /health**
+
+```json
+{ "status": "ok", "circuit": { "sorobanRpc": "closed" } }
+```
+
+`circuit.sorobanRpc` is `closed`, `open` or `half_open`. While it is `open`,
+endpoints that need the RPC return HTTP 503 with a `Retry-After` header without
+contacting it. State transitions are logged.
 
 ### Merchants
 
@@ -149,3 +169,4 @@ HTTP status codes map to contract errors:
 - 413: Request body exceeds the 64kb limit
 - 422: Invalid input or state (InvalidAmount, PaymentExpired, RefundWindowExpired, `limit` exceeding `MAX_PAGE_SIZE`, etc.)
 - 500: Internal server error
+- 503: Soroban RPC circuit is open (`ServiceUnavailable`)

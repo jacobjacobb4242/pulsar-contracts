@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2025-01-01
 - **Deciders:** Smart Contract Team
-- **Related Issues:** #356 (SC-052), #364 (SC-055)
+- **Related Issues:** #356 (SC-052), #364 (SC-055), #400 (SC-062)
 
 ## Context
 
@@ -96,6 +96,50 @@ instance storage.
 - This ADR and the contract docs are updated to describe the new admin setter and the
   storage-backed configuration.
 
+### 3. Subscription cancellation race analysis (#400)
+
+#### The race window
+
+`cancel_subscription` and `process_subscription_payment` are independent entry points.
+The off-chain scheduler submits `process_subscription_payment` when a subscription's
+interval has elapsed, while the payer may call `cancel_subscription` at any moment. If
+both transactions are submitted around the same time, the scheduler's transaction can be
+included in a ledger after the payer's cancellation transaction, resulting in a charge
+being applied to a subscription the payer believes is already cancelled.
+
+#### Why sequential execution makes it unlikely but not impossible
+
+Soroban executes transactions sequentially within a ledger, so two transactions cannot
+interleave mid-execution: either the cancellation is applied first (and the payment
+transaction observes the cancelled status) or the payment is applied first (and the
+cancellation then applies to an already-charged subscription). The race therefore cannot
+produce a torn state. However, the ordering across *consecutive ledgers* is not under the
+contract's control: a payment transaction submitted just before the cancellation may be
+included in the next ledger, after the cancellation has already landed. The window is
+narrow (bounded by the scheduler's submission latency and ledger close time) but real.
+
+#### Mitigation
+
+- **Status check in `process_subscription_payment`:** The payment entry point re-reads the
+  subscription status and rejects the call if the subscription is no longer active. This
+  closes the window for any payment transaction that is executed after the cancellation
+  has been applied, which is the only ordering Soroban permits.
+- **Optional `cancel_pending_charge`:** The payer may call `cancel_pending_charge` before
+  the next interval to mark the next scheduled charge as cancelled. The scheduler's
+  `process_subscription_payment` then rejects the charge even if it was already in flight
+  when `cancel_subscription` was called. This gives payers an explicit, proactive way to
+  prevent the next charge rather than relying solely on transaction ordering.
+- **Documentation:** The subscription guide documents the cancellation race window, the
+  sequential-execution guarantee, and the recommended use of `cancel_pending_charge` for
+  payers who need a hard guarantee against the next charge.
+
+#### Test coverage
+
+A test cancels a subscription and then invokes `process_subscription_payment`, asserting
+that the payment is rejected and no balance is transferred. Additional tests cover
+`cancel_pending_charge` preventing the next scheduled charge and the rejection of
+`process_subscription_payment` for a subscription whose pending charge was cancelled.
+
 ## Consequences
 
 ### Positive
@@ -105,6 +149,8 @@ instance storage.
 - The pagination API is consistent with payment history, reducing cognitive overhead.
 - Refund window and grace buffer can be tuned per deployment without redeployment,
   supporting jurisdiction-specific consumer protection rules.
+- Subscription cancellation is protected against in-flight charges by a status check in
+  `process_subscription_payment` and an optional `cancel_pending_charge` entry point.
 
 ### Negative / Risks
 
@@ -114,6 +160,9 @@ instance storage.
   large lists; an admin migration routine may be required.
 - The admin setter introduces a privileged operation that must be access-controlled and
   audited.
+- The cancellation race cannot be eliminated entirely for transactions already included
+  in a ledger before the cancellation; `cancel_pending_charge` mitigates but does not
+  retroactively undo a charge that has already been applied.
 
 ## Alternatives Considered
 
@@ -129,4 +178,6 @@ instance storage.
 
 - Issue #356 — [SC-052] `get_all_refunds` unbounded scan
 - Issue #364 — [SC-055] Hardcoded `refund_window` / `refund_grace_buffer`
+- Issue #400 — [SC-062] `cancel_subscription` does not cancel pending subscription
+  payments in flight
 - Payment history pagination implementation (pattern reference)

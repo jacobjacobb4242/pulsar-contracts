@@ -22,14 +22,45 @@ Pulsar Contract follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0
 3. Add a new `## [x.y.z] - YYYY-MM-DD` section at the top of [CHANGELOG.md](../CHANGELOG.md)
    describing all changes under the standard headings (`Added`, `Changed`, `Deprecated`,
    `Removed`, `Fixed`, `Security`).
-4. Commit with message `chore(release): bump version to x.y.z`.
-5. Push the commit and open a pull request against `main`.
-6. Once the PR is merged, CI (`release.yml`) automatically:
+4. Add a migration guide at `docs/migrations/v<previous>-to-v<current>.md` (see
+   [Migration guides](#migration-guides) below).
+5. Commit with message `chore(release): bump version to x.y.z`.
+6. Push the commit and open a pull request against `main`.
+7. Once the PR is merged, CI (`release.yml`) automatically:
    - Reads the version from `Cargo.toml`.
    - Checks whether a `v<x.y.z>` tag already exists.
    - Creates the tag and a GitHub Release with release notes extracted from `CHANGELOG.md`.
    - The CI `release` job in `ci.yml` also builds the WASM binary and uploads it—along
      with its SHA-256 checksum—to the GitHub Release as permanent assets.
+
+## Migration guides
+
+Every version bump must ship a migration guide so that integrators know exactly what
+changed between two releases. The guide lives at:
+
+```text
+docs/migrations/v<previous>-to-v<current>.md
+```
+
+For example, the upgrade from `0.1` to `0.2` is documented in
+[docs/migrations/v0.1-to-v0.2.md](migrations/v0.1-to-v0.2.md).
+
+Each guide must follow the structure defined in
+[docs/migrations/TEMPLATE.md](migrations/TEMPLATE.md) and cover, at a minimum:
+
+- New, renamed, or removed storage keys.
+- Changed entry-point signatures (parameters, return types, authorization).
+- New or changed error codes.
+- Recommended step-by-step migration procedure, including whether a data migration
+  is required.
+
+The migration guide must be linked from the corresponding `CHANGELOG.md` entry and
+from this document.
+
+> **CI enforcement:** the `migration-guide` check in `ci.yml` verifies that a guide
+> exists for the version bump introduced by a pull request. A release PR that bumps
+> the version in `Cargo.toml` without adding the matching
+> `docs/migrations/v<previous>-to-v<current>.md` file will fail CI.
 
 ## On-chain contract version
 

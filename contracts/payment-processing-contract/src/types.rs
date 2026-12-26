@@ -331,6 +331,21 @@ pub struct SubscriptionState {
     pub last_charged_at: u64,
 }
 
+/// Payload emitted with the `subscription_created` event (SC-061).
+///
+/// Carries the identifying and plan details of a newly created subscription so
+/// off-chain indexers can track new sign-ups without querying contract state.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SubscriptionCreatedEvent {
+    pub subscription_id: Bytes,
+    pub payer: Address,
+    pub merchant: Address,
+    pub interval: u64,
+    pub amount: i128,
+    pub token: Address,
+}
+
 // ── Storage keys ──────────────────────────────────────────────────────────────
 
 #[contracttype]
