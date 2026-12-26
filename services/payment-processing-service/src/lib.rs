@@ -94,10 +94,9 @@ impl PaymentService {
         validate_amount(order.amount)?;
         validate_order_id(&order.order_id)?;
 
-        if self.payments.contains_key(&order.order_id) {
-            return Err(PaymentServiceError::DuplicatePayment);
-        }
-
+        // Resolve the idempotency key before the duplicate check: a retry of an
+        // already-processed order must return the stored record, not
+        // `DuplicatePayment`.
         if let Some(existing_order_id) = self.idempotency_map.get(&key) {
             if existing_order_id != &order.order_id {
                 return Err(PaymentServiceError::IdempotencyConflict);
@@ -106,6 +105,10 @@ impl PaymentService {
                 .payments
                 .get(existing_order_id)
                 .ok_or(PaymentServiceError::PaymentNotFound);
+        }
+
+        if self.payments.contains_key(&order.order_id) {
+            return Err(PaymentServiceError::DuplicatePayment);
         }
 
         self.idempotency_map.insert(key.clone(), order.order_id.clone());
@@ -181,7 +184,7 @@ pub fn create_payment(order: PaymentOrder, signature: String) -> Result<PaymentR
     let mut service = PaymentService::new();
     service
         .submit_payment("default".into(), order, signature)
-        .map(|record| record.clone())
+        .cloned()
 }
 
 #[cfg(test)]

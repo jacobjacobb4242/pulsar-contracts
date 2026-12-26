@@ -13,6 +13,7 @@
 
 const { describe, it, beforeEach, afterEach } = require("node:test");
 const assert = require("node:assert/strict");
+const http = require("node:http");
 const Module = require("node:module");
 
 // ── Metrics ────────────────────────────────────────────────────────────────
@@ -221,126 +222,156 @@ describe("Config", () => {
 
 // ── Alert webhook retry logic ──────────────────────────────────────────────
 
-/**
- * Loads a fresh copy of alerts.js with `node-fetch` stubbed out and the
- * retry delay shortened so tests don't wait 5 real seconds per retry.
- *
- * @param {Function} fetchImpl  Stub for the fetch call.
- * @returns {{ mod: object, logs: { info: string[], error: string[] } }}
- */
-function loadAlertsWithStub(fetchImpl) {
-  const alertsPath = require.resolve("./alerts");
-  const fetchPath = require.resolve("node-fetch");
-
-  const logs = { info: [], error: [] };
-  const originalLog = console.log;
-  const originalError = console.error;
-  console.log = (...args) => logs.info.push(args.join(" "));
-  console.error = (...args) => logs.error.push(args.join(" "));
-
-  const originalLoad = Module._load;
-  Module._load = function (request, parent, isMain) {
-    if (request === "node-fetch") return fetchImpl;
-    return originalLoad.call(this, request, parent, isMain);
-  };
-
-  delete require.cache[alertsPath];
-  delete require.cache[fetchPath];
-
-  let mod;
-  try {
-    mod = require("./alerts");
-  } finally {
-    Module._load = originalLoad;
-    console.log = originalLog;
-    console.error = originalError;
-  }
-
-  return { mod, logs };
-}
-
 describe("Alert webhook retry", () => {
-  let savedWebhookUrl;
-  let savedRetryDelay;
+  let server;
+  let attempts;
+  let failures;
+  let errors;
+  const originalError = console.error;
 
-  beforeEach(() => {
-    savedWebhookUrl = process.env.ALERT_WEBHOOK_URL;
-    savedRetryDelay = process.env.ALERT_WEBHOOK_RETRY_DELAY_MS;
-    process.env.ALERT_WEBHOOK_URL = "https://example.test/webhook";
+  beforeEach(async () => {
+    attempts = 0;
+    failures = 0;
+    errors = [];
+    console.error = (...args) => errors.push(args.join(" "));
     // Shorten the retry delay so tests run fast.
     process.env.ALERT_WEBHOOK_RETRY_DELAY_MS = "1";
+    server = http.createServer((_req, res) => {
+      attempts += 1;
+      res.statusCode = attempts <= failures ? 503 : 200;
+      res.end();
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   });
 
-  afterEach(() => {
-    if (savedWebhookUrl === undefined) delete process.env.ALERT_WEBHOOK_URL;
-    else process.env.ALERT_WEBHOOK_URL = savedWebhookUrl;
-
-    if (savedRetryDelay === undefined)
-      delete process.env.ALERT_WEBHOOK_RETRY_DELAY_MS;
-    else process.env.ALERT_WEBHOOK_RETRY_DELAY_MS = savedRetryDelay;
-
-    delete require.cache[require.resolve("./alerts")];
+  afterEach(async () => {
+    console.error = originalError;
+    delete process.env.ALERT_WEBHOOK_RETRY_DELAY_MS;
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
   });
+
+  /** Loads a fresh alerts.js pointed at `alertWebhookUrl`. */
+  function loadAlert(alertWebhookUrl) {
+    const originalLoad = Module._load;
+    Module._load = function (request, ...rest) {
+      return request === "./config"
+        ? { alertWebhookUrl }
+        : originalLoad.call(this, request, ...rest);
+    };
+    try {
+      delete require.cache[require.resolve("./alerts")];
+      return require("./alerts").alert;
+    } finally {
+      Module._load = originalLoad;
+      delete require.cache[require.resolve("./alerts")];
+    }
+  }
+
+  const serverUrl = () => `http://127.0.0.1:${server.address().port}`;
 
   it("retries failed POSTs and succeeds on a later attempt", async () => {
-    let attempts = 0;
-    const fetchStub = async () => {
-      attempts += 1;
-      if (attempts < 3) {
-        throw new Error("webhook unavailable");
-      }
-      return { ok: true, status: 200 };
-    };
-
-    const { mod, logs } = loadAlertsWithStub(fetchStub);
-    await mod.sendAlert({ type: "test", message: "hello" });
-
-    assert.equal(attempts, 3, "should attempt until success (3 attempts)");
-    assert.ok(
-      logs.info.some((line) => /retry/i.test(line)),
-      "each retry attempt should be logged"
-    );
-    assert.equal(
-      logs.error.length,
-      0,
-      "no final error should be logged when a retry succeeds"
-    );
+    failures = 2;
+    await loadAlert(serverUrl())("info", "hello");
+    assert.equal(attempts, 3);
+    assert.equal(errors.filter((line) => /retry/i.test(line)).length, 2);
+    assert.ok(!errors.some((line) => /alert dropped/.test(line)));
   });
 
-  it("logs a final error when all retry attempts fail", async () => {
-    let attempts = 0;
-    const fetchStub = async () => {
-      attempts += 1;
-      throw new Error("webhook unavailable");
-    };
-
-    const { mod, logs } = loadAlertsWithStub(fetchStub);
-    await mod.sendAlert({ type: "test", message: "hello" });
-
-    // 1 initial attempt + up to 3 retries.
-    assert.equal(attempts, 4, "should make the initial attempt plus 3 retries");
-    assert.ok(
-      logs.info.some((line) => /retry/i.test(line)),
-      "each retry attempt should be logged"
-    );
-    assert.ok(
-      logs.error.some((line) => /fail|error|exhaust/i.test(line)),
-      "a final error should be logged when all retries fail"
-    );
+  it("logs a final error when all attempts fail", async () => {
+    failures = Infinity;
+    await loadAlert(serverUrl())("info", "hello");
+    assert.equal(attempts, 3);
+    assert.ok(errors.some((line) => /alert dropped/.test(line)));
   });
 
   it("does not attempt a POST when no webhook URL is configured", async () => {
-    delete process.env.ALERT_WEBHOOK_URL;
-    let attempts = 0;
-    const fetchStub = async () => {
-      attempts += 1;
-      return { ok: true, status: 200 };
-    };
+    await loadAlert("")("info", "hello");
+    assert.equal(attempts, 0);
+  });
+});
 
-    const { mod } = loadAlertsWithStub(fetchStub);
-    await mod.sendAlert({ type: "test", message: "hello" });
+// ── Anomaly detection thresholds (T-046) ───────────────────────────────────
 
-    assert.equal(attempts, 0, "no POST should be made without a webhook URL");
+/**
+ * Loads a fresh monitor.js with fixed thresholds, a stubbed Stellar SDK and a
+ * mock `alert` that records its calls.
+ */
+function loadMonitorWithMockAlert() {
+  const calls = [];
+  const stubs = {
+    "@stellar/stellar-sdk": { Horizon: { Server: class {} } },
+    "./config": {
+      horizonUrl: "https://horizon.example.com",
+      refundRateWindowMs: 300_000,
+      refundRateThreshold: 0.2,
+      errorRateThreshold: 0.05,
+    },
+    "./alerts": {
+      alert: async (type, message, data) => calls.push({ type, message, data }),
+    },
+  };
+
+  const originalLoad = Module._load;
+  Module._load = function (request, ...rest) {
+    return Object.hasOwn(stubs, request)
+      ? stubs[request]
+      : originalLoad.call(this, request, ...rest);
+  };
+  try {
+    delete require.cache[require.resolve("./monitor")];
+    return { ...require("./monitor"), calls };
+  } finally {
+    Module._load = originalLoad;
+    delete require.cache[require.resolve("./monitor")];
+  }
+}
+
+describe("Anomaly detection thresholds", () => {
+  let monitor;
+
+  beforeEach(() => {
+    monitor = loadMonitorWithMockAlert();
+  });
+
+  function record({ payments = 0, refunds = 0, ok = 0, errors = 0 }) {
+    for (let i = 0; i < payments; i++) monitor.metrics.recordPayment(100n);
+    for (let i = 0; i < refunds; i++) monitor.metrics.recordRefund();
+    for (let i = 0; i < ok; i++) monitor.metrics.recordTransaction(true);
+    for (let i = 0; i < errors; i++) monitor.metrics.recordTransaction(false);
+  }
+
+  it("does not alert when the refund rate is below the threshold", async () => {
+    record({ payments: 10, refunds: 1 });
+    await monitor.checkAnomalies();
+    assert.deepEqual(monitor.calls, []);
+  });
+
+  it("does not alert when the refund rate equals the threshold", async () => {
+    record({ payments: 10, refunds: 2 });
+    await monitor.checkAnomalies();
+    assert.deepEqual(monitor.calls, []);
+  });
+
+  it("alerts when the refund rate is above the threshold", async () => {
+    record({ payments: 10, refunds: 3 });
+    await monitor.checkAnomalies();
+    assert.deepEqual(monitor.calls.map((c) => c.type), ["refund_rate"]);
+    assert.match(monitor.calls[0].message, /30\.0% exceeds threshold 20\.0%/);
+    assert.equal(monitor.calls[0].data.total_refunds, "3");
+  });
+
+  it("does not alert when the error rate is below the threshold", async () => {
+    record({ ok: 99, errors: 1 });
+    await monitor.checkAnomalies();
+    assert.deepEqual(monitor.calls, []);
+  });
+
+  it("alerts when the error rate is above the threshold", async () => {
+    record({ ok: 9, errors: 1 });
+    await monitor.checkAnomalies();
+    assert.deepEqual(monitor.calls.map((c) => c.type), ["error_rate"]);
+    assert.match(monitor.calls[0].message, /10\.0% exceeds threshold 5\.0%/);
   });
 });
 

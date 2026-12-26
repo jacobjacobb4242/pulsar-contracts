@@ -17,7 +17,7 @@ use alloc::vec::Vec as RustVec;
 use soroban_sdk::{Address, Bytes, BytesN, Env, String, Vec};
 
 use crate::error::PaymentError;
-use crate::types::PaymentRecord;
+use crate::types::{DataKey, PaymentRecord};
 
 /// Archive metadata for tracking archived records
 #[derive(Clone, Debug)]
@@ -158,6 +158,35 @@ pub fn emit_payment_archived(env: &Env, order_id: &Bytes, archived_at: u64) {
     env.events().publish(topics, (order_id.clone(), archived_at));
 }
 
+/// Retrieve an archived payment record by order ID.
+///
+/// Access control mirrors `get_payment_by_id`: the caller must be the
+/// contract admin, the record's merchant, or the payer. Returns
+/// `PaymentError::PaymentNotFound` when no archived record exists for the
+/// given order ID, and `PaymentError::Unauthorized` otherwise.
+pub fn get_archived_payment(
+    env: &Env,
+    caller: Address,
+    order_id: Bytes,
+) -> Result<PaymentRecord, PaymentError> {
+    caller.require_auth();
+
+    let record: PaymentRecord = env
+        .storage()
+        .persistent()
+        .get(&DataKey::ArchivedPayment(order_id))
+        .ok_or(PaymentError::PaymentNotFound)?;
+
+    let admin: Option<Address> = env.storage().instance().get(&DataKey::Admin);
+    let is_admin = admin.map(|a| a == caller).unwrap_or(false);
+
+    if !is_admin && caller != record.merchant_address && caller != record.payer_address {
+        return Err(PaymentError::Unauthorized);
+    }
+
+    Ok(record)
+}
+
 /// Get archive statistics
 pub fn get_archive_stats(
     archived_payments_count: u32,
@@ -201,5 +230,57 @@ mod tests {
 
         assert!(!has_retention_expired(&metadata, current_time_before));
         assert!(has_retention_expired(&metadata, current_time_after));
+    }
+
+    #[test]
+    fn test_get_archived_payment_access_control() {
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let admin = Address::generate(&env);
+        let merchant = Address::generate(&env);
+        let payer = Address::generate(&env);
+        let stranger = Address::generate(&env);
+
+        env.storage().instance().set(&DataKey::Admin, &admin);
+
+        let order_id = Bytes::from_slice(&env, b"order-123");
+        let record = PaymentRecord {
+            order_id: order_id.clone(),
+            merchant_address: merchant.clone(),
+            payer_address: payer.clone(),
+            ..Default::default()
+        };
+
+        env.storage()
+            .persistent()
+            .set(&DataKey::ArchivedPayment(order_id.clone()), &record);
+
+        // Admin, merchant, and payer can all read the archived record.
+        assert_eq!(
+            get_archived_payment(&env, admin.clone(), order_id.clone()).unwrap(),
+            record
+        );
+        assert_eq!(
+            get_archived_payment(&env, merchant.clone(), order_id.clone()).unwrap(),
+            record
+        );
+        assert_eq!(
+            get_archived_payment(&env, payer.clone(), order_id.clone()).unwrap(),
+            record
+        );
+
+        // Any other caller is rejected.
+        assert_eq!(
+            get_archived_payment(&env, stranger, order_id.clone()),
+            Err(PaymentError::Unauthorized)
+        );
+
+        // Missing archived record returns PaymentNotFound.
+        let missing_order_id = Bytes::from_slice(&env, b"missing-order");
+        assert_eq!(
+            get_archived_payment(&env, admin, missing_order_id),
+            Err(PaymentError::PaymentNotFound)
+        );
     }
 }

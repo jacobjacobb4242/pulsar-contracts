@@ -82,6 +82,15 @@
       "outputs": [{ "type": "PaymentRecord" }]
     },
     {
+      "name": "get_payment_receipt",
+      "doc": "Returns a PaymentReceipt. The caller must authenticate and be the payer, merchant, or an admin; otherwise returns Unauthorized (code 1).",
+      "inputs": [
+        { "name": "caller",   "type": "Address" },
+        { "name": "order_id", "type": "Bytes" }
+      ],
+      "outputs": [{ "type": "PaymentReceipt" }]
+    },
+    {
       "name": "get_merchant_payment_history",
       "doc": "Returns a page of payments for a merchant with optional filtering and cursor-based pagination.",
       "inputs": [
@@ -244,6 +253,15 @@
       "outputs": []
     },
     {
+      "name": "get_archived_payment",
+      "doc": "Returns the archived PaymentRecord for the given order ID. Accessible by the payer, merchant, or admin (same access control as get_payment_by_id). Returns PaymentNotFound if the order was never archived.",
+      "inputs": [
+        { "name": "caller",   "type": "Address" },
+        { "name": "order_id", "type": "Bytes" }
+      ],
+      "outputs": [{ "type": "PaymentRecord" }]
+    },
+    {
       "name": "cleanup_expired_payments",
       "doc": "Admin only. Removes payments older than the configured cleanup period.",
       "inputs": [
@@ -259,12 +277,110 @@
         { "name": "period", "type": "u64" }
       ],
       "outputs": []
+    },
+    {
+      "name": "set_merchant_tier",
+      "doc": "Admin only. Assigns a fee tier to a registered merchant.",
+      "inputs": [
+        { "name": "admin",           "type": "Address" },
+        { "name": "merchant_address", "type": "Address" },
+        { "name": "tier",            "type": "MerchantTier" }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "get_merchant_tier",
+      "doc": "Returns the MerchantTier assigned to a merchant. Defaults to Standard if never set.",
+      "inputs": [
+        { "name": "merchant_address", "type": "Address" }
+      ],
+      "outputs": [{ "type": "MerchantTier" }]
+    },
+    {
+      "name": "create_subscription",
+      "doc": "Creates a recurring subscription plan for a merchant. Caller must be the merchant_address.",
+      "inputs": [
+        { "name": "merchant_address", "type": "Address" },
+        { "name": "subscription_id",  "type": "Bytes" },
+        { "name": "payer",            "type": "Address" },
+        { "name": "token",            "type": "Address" },
+        { "name": "amount",           "type": "i128" },
+        { "name": "interval_secs",    "type": "u64" },
+        { "name": "description",      "type": "String" }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "cancel_subscription",
+      "doc": "Cancels an active subscription. Callable by the payer, merchant, or admin.",
+      "inputs": [
+        { "name": "caller",          "type": "Address" },
+        { "name": "subscription_id", "type": "Bytes" }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "charge_subscription",
+      "doc": "Charges the next billing period for a subscription. Requires merchant auth.",
+      "inputs": [
+        { "name": "subscription_id", "type": "Bytes" }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "get_subscription",
+      "doc": "Returns the Subscription struct for the given subscription ID.",
+      "inputs": [
+        { "name": "subscription_id", "type": "Bytes" }
+      ],
+      "outputs": [{ "type": "Subscription" }]
+    },
+    {
+      "name": "get_subscription_page",
+      "doc": "Returns a page of subscriptions using cursor-based pagination.",
+      "inputs": [
+        { "name": "cursor", "type": "Option<Bytes>", "doc": "Opaque cursor from a previous page. None starts from the beginning." },
+        { "name": "limit",  "type": "u32",           "doc": "Maximum number of subscriptions to return. Clamped to the contract's max page size." }
+      ],
+      "outputs": [{ "type": "SubscriptionPage" }]
+    },
+    {
+      "name": "dispute_refund",
+      "doc": "Marks a pending or approved refund as Disputed with a reason. Callable by payer, merchant, or admin.",
+      "inputs": [
+        { "name": "caller",    "type": "Address" },
+        { "name": "refund_id", "type": "Bytes" },
+        { "name": "reason",    "type": "String" }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "resolve_dispute",
+      "doc": "Admin only. Resolves a disputed refund, either approving or rejecting it based on the resolution outcome.",
+      "inputs": [
+        { "name": "admin",      "type": "Address" },
+        { "name": "refund_id",  "type": "Bytes" },
+        { "name": "resolution", "type": "DisputeResolution" }
+      ],
+      "outputs": []
     }
   ],
   "types": {
     "MerchantCategory": {
       "kind": "enum",
       "variants": ["Retail", "Food", "Services", "Digital", "Other"]
+    },
+    "MerchantTier": {
+      "kind": "enum",
+      "variants": ["Standard", "Silver", "Gold", "Platinum"]
+    },
+    "SubscriptionStatus": {
+      "kind": "enum",
+      "variants": ["Active", "Cancelled", "Expired"]
+    },
+    "DisputeResolution": {
+      "kind": "enum",
+      "variants": ["Approve", "Reject"]
     },
     "PaymentStatus": {
       "kind": "enum",
@@ -324,6 +440,19 @@
         { "name": "status",                "type": "PaymentStatus" },
         { "name": "paid_at",               "type": "u64" },
         { "name": "description",           "type": "String", "doc": "Max 256 bytes (MAX_DESCRIPTION_LEN). Exceeding it returns InvalidInput (code 50)." }
+      ]
+    },
+    "PaymentReceipt": {
+      "kind": "struct",
+      "fields": [
+        { "name": "order_id",         "type": "Bytes" },
+        { "name": "amount",           "type": "i128" },
+        { "name": "token",            "type": "Address" },
+        { "name": "merchant_address", "type": "Address" },
+        { "name": "merchant_name",    "type": "String" },
+        { "name": "payer",            "type": "Address" },
+        { "name": "status",           "type": "PaymentStatus" },
+        { "name": "paid_at",          "type": "u64" }
       ]
     },
     "RefundRecord": {
@@ -402,6 +531,29 @@
         { "name": "total_volume",        "type": "i128" },
         { "name": "total_refunds",       "type": "u64" },
         { "name": "total_refund_volume", "type": "i128" }
+      ]
+    },
+    "Subscription": {
+      "kind": "struct",
+      "fields": [
+        { "name": "subscription_id", "type": "Bytes" },
+        { "name": "merchant_address", "type": "Address" },
+        { "name": "payer",           "type": "Address" },
+        { "name": "token",           "type": "Address" },
+        { "name": "amount",          "type": "i128" },
+        { "name": "interval_secs",   "type": "u64" },
+        { "name": "description",     "type": "String" },
+        { "name": "status",          "type": "SubscriptionStatus" },
+        { "name": "next_charge_at",  "type": "u64" },
+        { "name": "created_at",      "type": "u64" }
+      ]
+    },
+    "SubscriptionPage": {
+      "kind": "struct",
+      "fields": [
+        { "name": "records",     "type": "Vec<Subscription>" },
+        { "name": "next_cursor", "type": "Option<Bytes>", "doc": "Opaque cursor. Encode as base64 for textual transport. None means no further pages." },
+        { "name": "total",       "type": "u32" }
       ]
     }
   },
@@ -524,6 +676,59 @@
         { "name": "window_secs",       "type": "u64" },
         { "name": "grace_buffer_secs", "type": "u64" }
       ]
+    },
+    {
+      "name": "merchant_tier_updated",
+      "emitted_by": "set_merchant_tier",
+      "fields": [
+        { "name": "merchant_address", "type": "Address" },
+        { "name": "tier",             "type": "MerchantTier" }
+      ]
+    },
+    {
+      "name": "subscription_created",
+      "emitted_by": "create_subscription",
+      "fields": [
+        { "name": "subscription_id",  "type": "Bytes" },
+        { "name": "merchant_address", "type": "Address" },
+        { "name": "payer",            "type": "Address" },
+        { "name": "amount",           "type": "i128" },
+        { "name": "interval_secs",    "type": "u64" }
+      ]
+    },
+    {
+      "name": "subscription_cancelled",
+      "emitted_by": "cancel_subscription",
+      "fields": [
+        { "name": "subscription_id", "type": "Bytes" },
+        { "name": "caller",          "type": "Address" }
+      ]
+    },
+    {
+      "name": "subscription_charged",
+      "emitted_by": "charge_subscription",
+      "fields": [
+        { "name": "subscription_id", "type": "Bytes" },
+        { "name": "amount",          "type": "i128" },
+        { "name": "next_charge_at",  "type": "u64" }
+      ]
+    },
+    {
+      "name": "refund_disputed",
+      "emitted_by": "dispute_refund",
+      "fields": [
+        { "name": "refund_id", "type": "Bytes" },
+        { "name": "caller",    "type": "Address" },
+        { "name": "reason",    "type": "String" }
+      ]
+    },
+    {
+      "name": "dispute_resolved",
+      "emitted_by": "resolve_dispute",
+      "fields": [
+        { "name": "refund_id",  "type": "Bytes" },
+        { "name": "resolution", "type": "DisputeResolution" }
+      ]
     }
   ],
   "errors": [
@@ -549,6 +754,12 @@
     { "code": 42, "name": "MultisigAlreadyExecuted",     "description": "Multisig payment has already been executed — safe to treat as idempotent" },
     { "code": 43, "name": "InsufficientSignatures",      "description": "Not all required signers have signed" },
     { "code": 50, "name": "InvalidInput",                "description": "General input validation failure" },
-    { "code": 51, "name": "InvalidRefundWindow",         "description": "Refund window or grace buffer is outside the allowed bounds" }
+    { "code": 51, "name": "InvalidRefundWindow",         "description": "Refund window or grace buffer is outside the allowed bounds" },
+    { "code": 60, "name": "SubscriptionNotFound",        "description": "Subscription ID not found" },
+    { "code": 61, "name": "SubscriptionAlreadyExists",   "description": "A subscription with this ID already exists — safe to treat as idempotent" },
+    { "code": 62, "name": "SubscriptionNotActive",       "description": "Subscription is cancelled or expired" },
+    { "code": 63, "name": "InvalidSubscriptionInterval", "description": "Subscription interval is outside the allowed bounds" },
+    { "code": 70, "name": "RefundNotDisputed",           "description": "Refund is not in Disputed state" },
+    { "code": 71, "name": "DisputeAlreadyResolved",      "description": "Dispute has already been resolved" }
   ]
 }

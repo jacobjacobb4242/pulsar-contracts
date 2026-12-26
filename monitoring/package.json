@@ -5,8 +5,8 @@
   "main": "src/monitor.js",
   "scripts": {
     "start": "node src/monitor.js",
-    "test": "c8 node --test src/monitor.test.js src/logger.test.js",
-    "coverage": "npm test"
+    "test": "node --test --experimental-test-coverage src/monitor.test.js src/redact.test.js",
+    "coverage": "node --test --experimental-test-coverage src/monitor.test.js"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "12.3.0",

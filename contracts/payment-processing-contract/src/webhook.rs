@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: MIT
 /// Webhook Management System
-/// 
+///
+/// NOT USED IN PRODUCTION. This module is compiled only with the `scaffold`
+/// feature, which release builds do not enable, and no contract entry point
+/// calls it. It is a reference model of the off-chain delivery logic; live
+/// deliveries are signed and sent by `services/webhook`. See the exclusion list
+/// in `docs/adr/README.md`.
+///
 /// Infrastructure for notifying external systems of payment events (completed, failed, refunded, etc.).
 /// Provides secure webhook delivery with HMAC-SHA256 signing, retry logic, and delivery tracking.
 /// 
@@ -42,7 +48,6 @@
 /// - Test webhook delivery
 /// - Webhook validation before registration
 
-use alloc::vec::Vec as RustVec;
 use soroban_sdk::{Address, Bytes, BytesN, Env, String, Vec};
 
 use crate::error::PaymentError;
@@ -303,7 +308,9 @@ pub fn calculate_next_retry_delay(
 ) -> u32 {
     // Exponential backoff: delay = base_delay * (2 ^ (attempt_number - 1))
     let exponent = attempt_number.saturating_sub(1);
-    let backoff = config.base_retry_delay_secs.saturating_mul(1 << exponent);
+    let backoff = config
+        .base_retry_delay_secs
+        .saturating_mul(1u32.checked_shl(exponent).unwrap_or(u32::MAX));
     
     // Cap at maximum retry delay
     if backoff > config.max_retry_delay_secs {
@@ -328,7 +335,8 @@ pub fn should_retry(
     status: &DeliveryStatus,
     config: &WebhookConfig,
 ) -> bool {
-    status.attempt_count < config.max_retries && status.status == "pending"
+    status.attempt_count < config.max_retries
+        && status.status == String::from_str(status.status.env(), "pending")
 }
 
 /// Create a delivery attempt record
@@ -359,28 +367,28 @@ pub fn create_delivery_status(
     webhook_id: Bytes,
     config: &WebhookConfig,
 ) -> DeliveryStatus {
+    let status = String::from_str(event_id.env(), "pending");
     DeliveryStatus {
         event_id,
         webhook_id,
         attempt_count: 0,
         max_retries: config.max_retries,
-        status: String::from_slice(&Env::default(), "pending"),
+        status,
         next_retry_at: 0,
     }
 }
 
 /// Validate webhook URL format
-pub fn validate_webhook_url(env: &Env, url: &String) -> Result<(), PaymentError> {
+pub fn validate_webhook_url(_env: &Env, url: &String) -> Result<(), PaymentError> {
     // Check minimum length
     if url.len() < 8 {
         return Err(PaymentError::InvalidInput);
     }
 
     // Check starts with http:// or https://
-    let url_str = url.clone();
-    if !url_str.starts_with(&String::from_str(env, "http://"))
-        && !url_str.starts_with(&String::from_str(env, "https://"))
-    {
+    let mut buf = alloc::vec![0u8; url.len() as usize];
+    url.copy_into_slice(&mut buf);
+    if !buf.starts_with(b"http://") && !buf.starts_with(b"https://") {
         return Err(PaymentError::InvalidInput);
     }
 
@@ -435,6 +443,7 @@ pub fn update_webhook(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use soroban_sdk::testutils::{Address as _, Ledger};
 
     #[test]
     fn test_webhook_config_default() {
@@ -521,5 +530,133 @@ mod tests {
         assert_eq!(header.len(), 71, "sha256= (7) + 64 hex chars = 71");
         assert!(header[7..].chars().all(|c| c.is_ascii_hexdigit()),
                 "Digest must be lowercase hex");
+    }
+
+    // ── SC-077: registration, retry, and delivery logic ───────────────────────
+
+    fn register(env: &Env, url: &str, config: &WebhookConfig) -> Result<WebhookRegistration, PaymentError> {
+        register_webhook(
+            env,
+            Bytes::from_array(env, &[1]),
+            Address::generate(env),
+            String::from_str(env, url),
+            Vec::from_array(env, [String::from_str(env, "payment.completed")]),
+            BytesN::from_array(env, &[7; 32]),
+            config,
+        )
+    }
+
+    #[test]
+    fn test_hmac_matches_rfc4231_vector() {
+        assert_eq!(
+            build_signature_header(b"Jefe", b"what do ya want for nothing?"),
+            "sha256=5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+    }
+
+    #[test]
+    fn test_backoff_does_not_overflow_for_large_attempts() {
+        let config = WebhookConfig::default();
+        assert_eq!(calculate_next_retry_delay(0, &config), 5);
+        assert_eq!(calculate_next_retry_delay(33, &config), 300);
+        assert_eq!(calculate_next_retry_delay(u32::MAX, &config), 300);
+    }
+
+    #[test]
+    fn test_next_retry_timestamp_is_relative_to_ledger_time() {
+        let env = Env::default();
+        env.ledger().set_timestamp(1_000);
+        assert_eq!(calculate_next_retry_timestamp(&env, 2, &WebhookConfig::default()), 1_010);
+    }
+
+    #[test]
+    fn test_register_webhook() {
+        let env = Env::default();
+        env.ledger().set_timestamp(42);
+        let webhook = register(&env, "https://example.com", &WebhookConfig::default()).unwrap();
+        assert!(webhook.active);
+        assert_eq!(webhook.created_at, 42);
+        assert_eq!(webhook.last_delivery_at, None);
+    }
+
+    #[test]
+    fn test_register_webhook_rejects_invalid_input() {
+        let env = Env::default();
+        let mut config = WebhookConfig::default();
+        assert!(matches!(register(&env, "", &config), Err(PaymentError::InvalidInput)));
+        let no_events = register_webhook(
+            &env,
+            Bytes::new(&env),
+            Address::generate(&env),
+            String::from_str(&env, "https://example.com"),
+            Vec::new(&env),
+            BytesN::from_array(&env, &[7; 32]),
+            &config,
+        );
+        assert!(matches!(no_events, Err(PaymentError::InvalidInput)));
+        config.enabled = false;
+        assert!(matches!(
+            register(&env, "https://example.com", &config),
+            Err(PaymentError::Unauthorized)
+        ));
+    }
+
+    #[test]
+    fn test_validate_webhook_url() {
+        let env = Env::default();
+        let is_valid = |url: &str| validate_webhook_url(&env, &String::from_str(&env, url)).is_ok();
+        assert!(is_valid("https://example.com"));
+        assert!(is_valid("http://example.com"));
+        assert!(!is_valid("http://"));
+        assert!(!is_valid("ftp://example.com"));
+    }
+
+    #[test]
+    fn test_should_retry() {
+        let env = Env::default();
+        let config = WebhookConfig::default();
+        let mut status = create_delivery_status(Bytes::new(&env), Bytes::new(&env), &config);
+        assert_eq!(status.attempt_count, 0);
+        assert!(should_retry(&status, &config));
+        status.attempt_count = config.max_retries;
+        assert!(!should_retry(&status, &config));
+        status.attempt_count = 1;
+        status.status = String::from_str(&env, "delivered");
+        assert!(!should_retry(&status, &config));
+    }
+
+    #[test]
+    fn test_delivery_attempt_success_requires_2xx() {
+        let env = Env::default();
+        for (code, success) in [
+            (Some(200), true),
+            (Some(299), true),
+            (Some(199), false),
+            (Some(300), false),
+            (Some(500), false),
+            (None, false),
+        ] {
+            let empty = Bytes::new(&env);
+            let attempt =
+                create_delivery_attempt(empty.clone(), empty.clone(), empty, 1, code, &env);
+            assert_eq!(attempt.success, success, "status {:?}", code);
+        }
+    }
+
+    #[test]
+    fn test_update_and_test_delivery() {
+        let env = Env::default();
+        let mut webhook = register(&env, "https://example.com", &WebhookConfig::default()).unwrap();
+        assert!(test_webhook_delivery(&env, &webhook).is_ok());
+
+        let empty_url = Some(String::from_str(&env, ""));
+        assert!(update_webhook(&mut webhook, empty_url, None, None).is_err());
+        assert!(update_webhook(&mut webhook, None, Some(Vec::new(&env)), None).is_err());
+
+        let new_url = String::from_str(&env, "https://new.example.com");
+        assert!(update_webhook(&mut webhook, Some(new_url.clone()), None, Some(false)).is_ok());
+        assert_eq!(webhook.target_url, new_url);
+        assert_eq!(webhook.events.len(), 1);
+        assert!(test_webhook_delivery(&env, &webhook).is_err());
     }
 }

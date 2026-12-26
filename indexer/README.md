@@ -29,6 +29,7 @@ cp .env.example .env
 | `CONTRACT_ID`     | Pulsar contract address to index                                   |
 | `DATABASE_URL`    | PostgreSQL connection string                                       |
 | `INDEXER_API_KEY` | API key required by the REST API (sent as the `x-api-key` header)  |
+| `EVENTS_RETENTION_DAYS` | Number of days to retain events in the database before automatic deletion (default: 90) |
 
 ### 3. Install & run
 
@@ -90,3 +91,38 @@ curl -H "x-api-key: $INDEXER_API_KEY" \
 ## Indexed Event Types
 
 See the [Events table in the main README](../README.md#events) for all emitted event types.
+## Data Retention Policy
+
+The events table grows indefinitely as new events are indexed. To prevent excessive storage and query performance degradation, the indexer implements an automatic cleanup job that deletes events older than the configured retention window.
+
+### Configuration
+
+The retention period is controlled by the `EVENTS_RETENTION_DAYS` environment variable (default: 90 days).
+
+**Example**: To keep events for 180 days instead:
+
+```bash
+# In .env or as an environment variable
+EVENTS_RETENTION_DAYS=180
+```
+
+### Cleanup Job
+
+- Runs once per day automatically
+- Deletes events where `created_at < NOW() - EVENTS_RETENTION_DAYS`
+- Logs the number of deleted rows
+- Errors are logged but do not stop the indexer
+
+### Storage Impact
+
+Assuming ~1 KB per event and 1000 events per day:
+- 90-day retention ≈ 90 GB
+- 180-day retention ≈ 180 GB
+
+Adjust `EVENTS_RETENTION_DAYS` based on your storage capacity and historical analysis requirements.
+
+### Considerations
+
+- **Backups**: Consider the retention period when planning backup and restore strategies (see [DB_BACKUP_STRATEGY.md](../docs/DB_BACKUP_STRATEGY.md))
+- **Archival**: For long-term archival, consider exporting events to external storage before deletion
+- **Monitoring**: Monitor `events` table size and query performance; adjust retention if needed

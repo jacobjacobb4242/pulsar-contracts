@@ -1,0 +1,35 @@
+name: Artifact Cleanup
+
+# DO-041: enforces the retention policy documented in ci.yml. Only WASM and
+# coverage artifacts are touched; database backups and scan reports are not.
+on:
+  schedule:
+    - cron: '0 4 * * 0'  # Weekly on Sunday at 04:00 UTC
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  cleanup:
+    name: Delete expired artifacts
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Delete WASM and coverage artifacts past retention
+        run: |
+          set -euo pipefail
+          # For tag builds, head_branch holds the tag name (e.g. v1.2.3).
+          gh api --paginate "repos/$GH_REPO/actions/artifacts?per_page=100" --jq '
+            .artifacts[]
+            | select(.expired | not)
+            | select(.name | test("^(payment-processing-contract\\.wasm|coverage-report|node-coverage-.*)$"))
+            | (if ((.workflow_run.head_branch // "") | test("^v[0-9]+\\.[0-9]+\\.[0-9]+")) then 90 else 7 end) as $days
+            | select((.created_at | fromdateiso8601) < (now - $days * 86400))
+            | .id' > ids.txt
+          echo "Deleting $(wc -l < ids.txt) artifact(s)"
+          while read -r id; do
+            gh api -X DELETE "repos/$GH_REPO/actions/artifacts/$id"
+          done < ids.txt

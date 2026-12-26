@@ -77,7 +77,7 @@ async function alert(type, message, data = {}) {
   // Optionally POST to a webhook, with retries.
   if (config.alertWebhookUrl) {
     const MAX_ATTEMPTS = 3;
-    const RETRY_DELAY_MS = 5000;
+    const RETRY_DELAY_MS = Number(process.env.ALERT_WEBHOOK_RETRY_DELAY_MS ?? 5000);
 
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

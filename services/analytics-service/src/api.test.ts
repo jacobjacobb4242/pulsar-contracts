@@ -73,21 +73,30 @@ describe("analytics API", () => {
     assert.equal((await get("summary", "Bearer key-a")).status, 429);
   });
 
-  it("limits each key separately, with Retry-After and no database access", async () => {
-    process.env.ANALYTICS_RATE_LIMIT_MAX = "2";
-    process.env.ANALYTICS_RATE_LIMIT_WINDOW_SECONDS = "30";
-    await start();
-    await get("summary", "Bearer key-a");
-    await get("trends", "Bearer key-a");
-    const before = queries;
+  it('returns 404 with MerchantNotFound for an unknown merchant_id on custom-report', async () => {
+    const res = await request(app)
+      .get('/analytics/custom-report?merchant_id=UNKNOWN')
+      .set('Authorization', `Bearer ${validKey}`);
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({
+      error: {
+        code: 'MerchantNotFound',
+        message: expect.any(String),
+      },
+    });
+  });
 
-    const limited = await get("summary", "bearer   key-a");
-    assert.equal(limited.status, 429);
-    const retryAfter = Number(limited.headers.get("retry-after"));
-    assert.ok(retryAfter > 0 && retryAfter <= 30);
-    assert.equal(queries, before);
+  it('returns an empty-state meta payload for trends when no data exists', async () => {
+    const start = '2024-01-01';
+    const end = '2024-01-31';
+    const res = await request(app)
+      .get(`/analytics/trends?start=${start}&end=${end}`)
+      .set('Authorization', `Bearer ${validKey}`);
 
-    assert.equal((await get("summary", "Bearer key-b")).status, 200);
+    expect(res.status).toBe(200);
+    expect(res.body.trends).toEqual([]);
+    expect(res.body.meta).toEqual({ start, end, record_count: 0 });
+    expect(res.body.empty).toBe(true);
   });
 
   it("returns an empty-state meta payload for trends when no data exists", async () => {

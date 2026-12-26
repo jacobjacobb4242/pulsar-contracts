@@ -108,6 +108,7 @@ services:
     environment:
       - DATABASE_URL=postgres://${POSTGRES_USER:-pulsar}:${POSTGRES_PASSWORD:-pulsar}@postgres:5432/${POSTGRES_DB:-pulsar}
       - WEBHOOK_HEALTH_PORT=8082
+      - WEBHOOK_SECRET_ENCRYPTION_KEY=${WEBHOOK_SECRET_ENCRYPTION_KEY:-}
     ports:
       - "8082:8082"
     networks:

@@ -125,10 +125,25 @@ jobs:
         id: changelog
         run: |
           VERSION="${{ needs.check-version.outputs.version }}"
-          # Extract the section between ## [VERSION] and the next ## heading
-          NOTES=$(awk "/^## \[$VERSION\]/{found=1; next} found && /^## /{exit} found{print}" CHANGELOG.md)
-          # Write to a file to preserve newlines
-          echo "$NOTES" > release_notes.md
+          # Extract the section for this version, supporting both
+          # "## [VERSION]" and "## VERSION" heading forms, up to the next "## " heading.
+          NOTES=$(awk -v ver="$VERSION" '
+            $0 ~ "^## \\[?" ver "\\]?([[:space:]]|$)" { found=1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md)
+          if [ -z "$(echo "$NOTES" | tr -d '[:space:]')" ]; then
+            echo "::warning::No CHANGELOG.md section found for version $VERSION; falling back to a generic note."
+            NOTES="See the full changelog for details on this release."
+          fi
+          {
+            echo "$NOTES"
+            echo ""
+            echo "---"
+            echo "Full changelog: https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md"
+          } > release_notes.md
+          echo "Release notes:"
+          cat release_notes.md
 
       - name: Create tag and GitHub Release
         env:
